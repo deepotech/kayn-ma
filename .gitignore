@@ -40,3 +40,12 @@ next-env.d.ts
 
 /src/generated/prisma
 /backups
+
+# temporary test and bundle outputs
+.test-out/
+*.zip
+attaouia.json
+scripts/test-run-output.txt
+scripts/create-zip.ps1
+prisma/migrations/review_only_vehicle_import_migration.sql
+

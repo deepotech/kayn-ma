@@ -1,11 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/db';
+import { requireAdmin, requireStrictAdmin } from '@/lib/auth';
+
+const revalidateListingPages = (listingId: string) => {
+    ['ar', 'fr'].forEach(locale => {
+        revalidatePath(`/${locale}`);
+        revalidatePath(`/${locale}/cars`);
+        revalidatePath(`/${locale}/cars/${listingId}`);
+    });
+};
 
 // PATCH /api/admin/listings/[id]/status
 export async function PATCH(
     request: NextRequest,
     { params }: { params: { id: string } }
 ) {
+    const authResult = await requireAdmin(request);
+    if ('error' in authResult) {
+        return NextResponse.json({ error: authResult.error }, { status: authResult.status });
+    }
+
     try {
         const { id } = params;
         const body = await request.json();
@@ -35,6 +50,9 @@ export async function PATCH(
             data: updateData,
             include: { city: true }
         });
+
+        // Invalidate ISR cache across affected pages
+        revalidateListingPages(id);
 
         console.log(`[Admin] Listing ${id} updated:`, updateData);
 
@@ -69,12 +87,20 @@ export async function DELETE(
     request: NextRequest,
     { params }: { params: { id: string } }
 ) {
+    const authResult = await requireStrictAdmin(request);
+    if ('error' in authResult) {
+        return NextResponse.json({ error: authResult.error }, { status: authResult.status });
+    }
+
     try {
         const { id } = params;
 
         await prisma.listing.delete({
             where: { id }
         });
+
+        // Invalidate ISR cache across affected pages
+        revalidateListingPages(id);
 
         console.log(`[Admin] Listing ${id} deleted`);
 

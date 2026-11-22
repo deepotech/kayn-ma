@@ -11,15 +11,32 @@ export async function GET(request: NextRequest) {
     }
 
     try {
-        const statsPromise = Promise.all([
-            prisma.listing.count(),
-            prisma.listing.count({ where: { status: 'pending_review' } }),
-            prisma.listing.count({ where: { status: 'approved' } }),
-            prisma.listing.count({ where: { status: 'rejected' } }),
-            prisma.user.count(),
-            prisma.user.count({ where: { isBanned: true } }),
-            prisma.listing.count({ where: { isReported: true } }),
-        ]);
+        // Optimized conditional aggregation: 2 raw queries instead of 7 separate full table count queries
+        const listingCountsPromise = prisma.$queryRaw<Array<{
+            total: number | bigint;
+            pending: number | bigint;
+            approved: number | bigint;
+            rejected: number | bigint;
+            reported: number | bigint;
+        }>>`
+            SELECT
+                COUNT(*)::int as total,
+                COUNT(*) FILTER (WHERE status = 'pending_review')::int as pending,
+                COUNT(*) FILTER (WHERE status = 'approved')::int as approved,
+                COUNT(*) FILTER (WHERE status = 'rejected')::int as rejected,
+                COUNT(*) FILTER (WHERE "isReported" = true)::int as reported
+            FROM "Listing"
+        `;
+
+        const userCountsPromise = prisma.$queryRaw<Array<{
+            total: number | bigint;
+            banned: number | bigint;
+        }>>`
+            SELECT
+                COUNT(*)::int as total,
+                COUNT(*) FILTER (WHERE "isBanned" = true)::int as banned
+            FROM "User"
+        `;
 
         let timerId: NodeJS.Timeout | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
@@ -29,27 +46,25 @@ export async function GET(request: NextRequest) {
             if (typeof timerId.unref === 'function') timerId.unref();
         });
 
-        const [
-            totalListings,
-            pendingListings,
-            approvedListings,
-            rejectedListings,
-            totalUsers,
-            bannedUsers,
-            reportedListings,
-        ] = await Promise.race([statsPromise, timeoutPromise]).finally(() => {
+        const [listingRows, userRows] = await Promise.race([
+            Promise.all([listingCountsPromise, userCountsPromise]),
+            timeoutPromise
+        ]).finally(() => {
             if (timerId) clearTimeout(timerId);
         });
 
+        const lRow = listingRows[0] || { total: 0, pending: 0, approved: 0, rejected: 0, reported: 0 };
+        const uRow = userRows[0] || { total: 0, banned: 0 };
+
         const stats = {
-            totalListings,
-            pendingListings,
-            approvedListings,
-            rejectedListings,
-            totalUsers,
-            bannedUsers,
-            reportsCount: reportedListings,
-            reportsPending: reportedListings,
+            totalListings: Number(lRow.total),
+            pendingListings: Number(lRow.pending),
+            approvedListings: Number(lRow.approved),
+            rejectedListings: Number(lRow.rejected),
+            totalUsers: Number(uRow.total),
+            bannedUsers: Number(uRow.banned),
+            reportsCount: Number(lRow.reported),
+            reportsPending: Number(lRow.reported),
         };
 
         return NextResponse.json(stats);

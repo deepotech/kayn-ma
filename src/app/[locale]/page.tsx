@@ -4,7 +4,8 @@ import { Search, BadgeCheck, MessageCircle, Banknote, ChevronDown, Car, RefreshC
 import { Link } from '@/navigation';
 
 import ListingCard from '@/components/listings/ListingCard';
-import { CITIES, getCityName } from '@/constants/cities';
+import { CITIES, getCityName, filterEligibleCities } from '@/constants/cities';
+import { isCityInventoryQualified } from '@/lib/city-seo';
 import TopAgenciesTeaser from '@/components/home/TopAgenciesTeaser';
 
 const QUICK_CATEGORIES = [
@@ -20,17 +21,19 @@ import BrandSection from '@/components/home/BrandSection';
 
 import prisma from '@/lib/db';
 
-async function getListingsByType(type: 'sale' | 'rent' | 'all') {
-  try {
-    const query: any = { status: 'approved', visibility: 'public' };
+export const revalidate = 60; // ISR cache for homepage (60 seconds)
 
-    if (type !== 'all') {
-      const isRent = type === 'rent';
-      query.OR = [
+async function getListingsByType(type: 'sale' | 'rent') {
+  try {
+    const isRent = type === 'rent';
+    const query: any = {
+      status: 'approved',
+      visibility: 'public',
+      OR: [
         { purpose: type },
         { adType: isRent ? 'rental' : 'sale' },
-      ];
-    }
+      ]
+    };
 
     const listings = await prisma.listing.findMany({
       where: query,
@@ -53,6 +56,33 @@ async function getListingsByType(type: 'sale' | 'rent' | 'all') {
 }
 
 
+async function getHomepageQualifiedCities() {
+  try {
+    const cityGroups = await prisma.listing.groupBy({
+      by: ['cityId'],
+      where: {
+        status: 'approved',
+        visibility: 'public'
+      },
+      _count: { _all: true }
+    });
+
+    const activeCityIds = cityGroups.filter(g => isCityInventoryQualified(g._count._all)).map(g => g.cityId);
+    if (activeCityIds.length === 0) return [];
+
+    const activeCities = await prisma.city.findMany({
+      where: { id: { in: activeCityIds } },
+      select: { slug: true }
+    });
+
+    const activeSlugs = new Set(activeCities.map(c => c.slug.toLowerCase()));
+    return filterEligibleCities(CITIES, activeSlugs);
+  } catch (error) {
+    console.error('Failed to get qualified cities for homepage:', error);
+    return [];
+  }
+}
+
 import JsonLd from '@/components/seo/JsonLd';
 
 export async function generateMetadata({ params: { locale } }: { params: { locale: string } }) {
@@ -72,8 +102,8 @@ export async function generateMetadata({ params: { locale } }: { params: { local
     alternates: {
       canonical: `https://www.cayn.ma/${locale}`,
       languages: {
-        'ar': 'https://www.cayn.ma/ar',
-        'fr': 'https://www.cayn.ma/fr',
+        'ar-MA': 'https://www.cayn.ma/ar',
+        'fr-MA': 'https://www.cayn.ma/fr',
         'x-default': 'https://www.cayn.ma/ar',
       },
     },
@@ -109,12 +139,17 @@ export default async function HomePage({ params: { locale } }: { params: { local
   const tCategories = await getTranslations({ locale, namespace: 'Categories' });
   const tTrust = await getTranslations({ locale, namespace: 'Trust' });
 
-  // Parallel data fetching for tabs
-  const [saleListings, rentListings, allListings] = await Promise.all([
+  // Parallel data fetching for tabs (2 queries instead of 3; 'all' is derived from newest sale + rent)
+  const [saleListings, rentListings] = await Promise.all([
     getListingsByType('sale'),
     getListingsByType('rent'),
-    getListingsByType('all')
   ]);
+  const qualifyingCities = await getHomepageQualifiedCities();
+
+  // Combine and sort newest top 8 listings for 'all' tab
+  const allListings = [...saleListings, ...rentListings]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 8);
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -122,18 +157,18 @@ export default async function HomePage({ params: { locale } }: { params: { local
       {
         "@type": "WebSite",
         "name": "Cayn.ma",
-        "url": "https://cayn.ma",
+        "url": "https://www.cayn.ma",
         "potentialAction": {
           "@type": "SearchAction",
-          "target": `https://cayn.ma/${locale}/cars?q={search_term_string}`,
+          "target": `https://www.cayn.ma/${locale}/cars?q={search_term_string}`,
           "query-input": "required name=search_term_string"
         }
       },
       {
         "@type": "Organization",
         "name": "Cayn.ma",
-        "url": "https://cayn.ma",
-        "logo": "https://cayn.ma/logo.png",
+        "url": "https://www.cayn.ma",
+        "logo": "https://www.cayn.ma/logo.png",
         "sameAs": [
           "https://facebook.com/caynma",
           "https://instagram.com/caynma"
@@ -290,24 +325,26 @@ export default async function HomePage({ params: { locale } }: { params: { local
       </section>
 
       {/* ========== SEO CITY LINKS ========== */}
-      <section className="py-12 bg-gray-50 dark:bg-zinc-900">
-        <div className="container mx-auto px-4">
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-8 text-center">
-            {tHome('carsByCity')}
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {CITIES.map(city => (
-              <Link
-                key={city.slug}
-                href={`/cars/city/${city.slug}`}
-                className="px-4 py-3 bg-white dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700 text-center hover:border-blue-400 hover:text-blue-600 transition-colors text-sm font-medium text-gray-700 dark:text-gray-300"
-              >
-                {tHome('carsInCity')} {getCityName(city, locale)}
-              </Link>
-            ))}
+      {qualifyingCities.length > 0 && (
+        <section className="py-12 bg-gray-50 dark:bg-zinc-900">
+          <div className="container mx-auto px-4">
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-8 text-center">
+              {tHome('carsByCity')}
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {qualifyingCities.map(city => (
+                <Link
+                  key={city.slug}
+                  href={`/cars/city/${city.slug}`}
+                  className="px-4 py-3 bg-white dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700 text-center hover:border-blue-400 hover:text-blue-600 transition-colors text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {tHome('carsInCity')} {getCityName(city, locale)}
+                </Link>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ========== TRUST SECTION ========== */}
       <section className="py-16 container mx-auto px-4">

@@ -1,19 +1,24 @@
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
+import { cache } from 'react';
 import Link from 'next/link';
 import prisma from '@/lib/db';
 import ListingCard from '@/components/listings/ListingCard';
 import SeoHeader from '@/components/seo/SeoHeader';
 import InternalLinks from '@/components/seo/InternalLinks';
-import { CITIES as ALL_CITIES, findCityBySlug } from '@/constants/cities';
+import { CITIES as ALL_CITIES, findCityBySlug, getCanonicalCitySlug } from '@/constants/cities';
 import { CITIES as DATA_CITIES } from '@/constants/data';
 import { getTranslations } from 'next-intl/server';
 import { getCityCarGuide } from '@/data/seo-guides/index';
+import { isCityIndexable } from '@/lib/city-seo';
 
 // Force dynamic rendering — page uses Prisma (database queries at runtime)
 export const dynamic = 'force-dynamic';
 
 function getCityData(citySlug: string) {
-    const lower = (citySlug || '').toLowerCase();
+    let lower = (citySlug || '').toLowerCase();
+    try {
+        lower = decodeURIComponent(lower);
+    } catch {}
     const city = findCityBySlug(lower) || ALL_CITIES.find(c => c.slug === lower);
     if (city) {
         return { slug: city.slug, ar: city.name.ar, fr: city.name.fr };
@@ -25,11 +30,46 @@ function getCityData(citySlug: string) {
     return null;
 }
 
+const getCityListings = cache(async (citySlug: string) => {
+    const lower = citySlug.toLowerCase();
+    const citySlugs = lower === 'sale' ? ['sale', 'salé'] : [citySlug];
+    const listings = await prisma.listing.findMany({
+        where: {
+            city: {
+                slug: {
+                    in: citySlugs,
+                    mode: 'insensitive'
+                }
+            },
+            status: 'approved',
+            visibility: 'public'
+        },
+        orderBy: [
+            { isFeatured: 'desc' },
+            { publishedAt: 'desc' },
+            { createdAt: 'desc' }
+        ],
+        take: 20
+    });
+
+    return JSON.parse(JSON.stringify(listings));
+});
+
 // Metadata for SEO
 export async function generateMetadata({ params: { city, locale } }: any) {
+    const canonicalSlug = getCanonicalCitySlug(city);
+    if (canonicalSlug) {
+        if (canonicalSlug === 'sale') {
+            permanentRedirect(`/${locale}/cars/city/sale`);
+        }
+        permanentRedirect(`/${locale}/cars/city/${canonicalSlug}`);
+    }
+
     const cityData = getCityData(city);
     if (!cityData) return {};
 
+    const listings = await getCityListings(cityData.slug);
+    const hasListings = isCityIndexable(listings.length);
     const cityName = locale === 'ar' ? cityData.ar : cityData.fr;
 
     const title = locale === 'ar'
@@ -47,6 +87,7 @@ export async function generateMetadata({ params: { city, locale } }: any) {
             absolute: title,
         },
         description,
+        robots: hasListings ? undefined : { index: false, follow: true },
         alternates: {
             canonical: canonicalUrl,
             languages: {
@@ -65,30 +106,15 @@ export async function generateMetadata({ params: { city, locale } }: any) {
     };
 }
 
-async function getCityListings(cityId: string) {
-    const listings = await prisma.listing.findMany({
-        where: {
-            city: {
-                slug: {
-                    equals: cityId,
-                    mode: 'insensitive'
-                }
-            },
-            status: 'approved',
-            visibility: 'public'
-        },
-        orderBy: [
-            { isFeatured: 'desc' },
-            { publishedAt: 'desc' },
-            { createdAt: 'desc' }
-        ],
-        take: 20
-    });
-
-    return JSON.parse(JSON.stringify(listings));
-}
-
 export default async function CityPage({ params: { city, locale } }: any) {
+    const canonicalSlug = getCanonicalCitySlug(city);
+    if (canonicalSlug) {
+        if (canonicalSlug === 'sale') {
+            permanentRedirect(`/${locale}/cars/city/sale`);
+        }
+        permanentRedirect(`/${locale}/cars/city/${canonicalSlug}`);
+    }
+
     const cityData = getCityData(city);
 
     if (!cityData) {
@@ -97,7 +123,7 @@ export default async function CityPage({ params: { city, locale } }: any) {
 
     const tCommon = await getTranslations('Common');
     const cityName = locale === 'ar' ? cityData.ar : cityData.fr;
-    const listings = await getCityListings(city);
+    const listings = await getCityListings(cityData.slug);
     const count = listings.length;
 
     // Programmatic Content Generation
@@ -110,39 +136,30 @@ export default async function CityPage({ params: { city, locale } }: any) {
         : `Vous cherchez une voiture à ${cityName} ? Cayn.ma vous propose ${count > 0 ? `${count} annonces réelles` : 'les dernières offres'} avec contact direct avec les annonceurs.`;
 
     const breadcrumbs = [
-        { label: locale === 'ar' ? 'الرئيسية' : 'Accueil', href: '/' },
-        { label: locale === 'ar' ? 'السيارات' : 'Voitures', href: '/search' },
-        { label: cityName, href: `/cars/city/${cityData.slug}` },
+        { label: locale === 'ar' ? 'الرئيسية' : 'Accueil', href: `/${locale}` },
+        { label: locale === 'ar' ? 'السيارات' : 'Voitures', href: `/${locale}/cars` },
+        { label: cityName, href: `/${locale}/cars/city/${cityData.slug}` },
     ];
 
-    // Schema Markup (CollectionPage)
+    // Schema Markup (CollectionPage with BreadcrumbList)
     const jsonLd = {
         '@context': 'https://schema.org',
         '@type': 'CollectionPage',
         name: title,
         description: description,
         url: `https://www.cayn.ma/${locale}/cars/city/${cityData.slug}`,
-        numberOfItems: listings.length,
+        numberOfItems: count,
         breadcrumb: {
             '@type': 'BreadcrumbList',
             itemListElement: breadcrumbs.map((crumb, index) => ({
                 '@type': 'ListItem',
                 position: index + 1,
                 name: crumb.label,
-                item: `https://www.cayn.ma${crumb.href}`
+                item: crumb.href.startsWith('http')
+                    ? crumb.href
+                    : `https://www.cayn.ma${crumb.href}`
             }))
         }
-    };
-
-    const breadcrumbJsonLd = {
-        '@context': 'https://schema.org',
-        '@type': 'BreadcrumbList',
-        itemListElement: breadcrumbs.map((crumb, index) => ({
-            '@type': 'ListItem',
-            position: index + 1,
-            name: crumb.label,
-            item: `https://www.cayn.ma${crumb.href}`
-        }))
     };
 
     return (
@@ -150,10 +167,6 @@ export default async function CityPage({ params: { city, locale } }: any) {
             <script
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-            />
-            <script
-                type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
             />
 
             <SeoHeader
@@ -166,7 +179,7 @@ export default async function CityPage({ params: { city, locale } }: any) {
                 {listings.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                         {listings.map((l: any) => (
-                            <ListingCard key={l._id} listing={l} />
+                            <ListingCard key={l.id || l._id} listing={l} />
                         ))}
                     </div>
                 ) : (
@@ -200,7 +213,7 @@ export default async function CityPage({ params: { city, locale } }: any) {
 
                 {/* Dynamic SEO Guide Block — rendered for any city that has a guide in the registry */}
                 {(() => {
-                    const guide = getCityCarGuide(city);
+                    const guide = getCityCarGuide(cityData.slug);
                     if (!guide) return null;
                     const lang = locale === 'ar' ? guide.ar : guide.fr;
                     const faqSchema = {
@@ -270,7 +283,7 @@ export default async function CityPage({ params: { city, locale } }: any) {
                                     </h3>
                                     <ul className="space-y-2 text-sm text-blue-600 dark:text-blue-400">
                                         <li>
-                                            <Link href={`/${locale}/rent-agencies/${city}`} className="hover:underline">
+                                            <Link href={`/${locale}/rent-agencies/${cityData.slug}`} className="hover:underline">
                                                 {locale === 'ar'
                                                     ? `دليل كراء السيارات في ${cityName}`
                                                     : `Guide de location de voiture à ${cityName}`}

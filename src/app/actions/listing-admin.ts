@@ -4,6 +4,15 @@ import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/db';
 import { verifyAdminAction } from '@/lib/admin-access';
 
+const revalidateListingPages = (id: string) => {
+    ['ar', 'fr'].forEach(locale => {
+        revalidatePath(`/${locale}`);
+        revalidatePath(`/${locale}/cars`);
+        revalidatePath(`/${locale}/cars/${id}`);
+    });
+    revalidatePath('/[locale]/admin/listings');
+};
+
 export async function approveListing(id: string) {
     try {
         const user = await verifyAdminAction();
@@ -18,7 +27,7 @@ export async function approveListing(id: string) {
             }
         });
 
-        revalidatePath('/[locale]/admin/listings');
+        revalidateListingPages(id);
         return { success: true };
     } catch (error) {
         console.error('Error approving listing:', error);
@@ -40,7 +49,7 @@ export async function rejectListing(id: string, reason?: string) {
             }
         });
 
-        revalidatePath('/[locale]/admin/listings');
+        revalidateListingPages(id);
         return { success: true };
     } catch (error) {
         console.error('Error rejecting listing:', error);
@@ -56,7 +65,7 @@ export async function deleteListing(id: string) {
             where: { id }
         });
 
-        revalidatePath('/[locale]/admin/listings');
+        revalidateListingPages(id);
         return { success: true };
     } catch (error) {
         console.error('Error deleting listing:', error);

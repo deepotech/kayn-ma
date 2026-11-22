@@ -3,10 +3,44 @@ import Link from 'next/link';
 import { Metadata } from 'next';
 import { MapPin, Car, ArrowRight, Star } from 'lucide-react';
 
-export const metadata: Metadata = {
-    title: 'Car Rental Agencies in Morocco',
-    description: 'Find the best car rental agencies in Marrakech, Casablanca, and all over Morocco.',
-};
+interface Props {
+    params: {
+        locale: string;
+    };
+}
+
+export async function generateMetadata({ params: { locale } }: Props): Promise<Metadata> {
+    const isAr = locale === 'ar';
+    const title = isAr
+        ? 'وكالات كراء السيارات في المغرب | Cayn.ma'
+        : 'Agences de location de voitures au Maroc | Cayn.ma';
+    const description = isAr
+        ? 'اكتشف وقارن بين أفضل وكالات كراء السيارات في مراكش، الدار البيضاء، وجميع مدن المغرب. تقييمات حقيقية، أثمنة واضحة، وتواصل مباشر.'
+        : 'Trouvez et comparez les meilleures agences de location de voitures à Marrakech, Casablanca et dans tout le Maroc. Avis réels et réservation directe.';
+    const canonicalUrl = `https://www.cayn.ma/${locale}/rent-agencies`;
+
+    return {
+        title: {
+            absolute: title,
+        },
+        description,
+        alternates: {
+            canonical: canonicalUrl,
+            languages: {
+                'ar-MA': 'https://www.cayn.ma/ar/rent-agencies',
+                'fr-MA': 'https://www.cayn.ma/fr/rent-agencies',
+                'x-default': 'https://www.cayn.ma/ar/rent-agencies',
+            }
+        },
+        openGraph: {
+            title,
+            description,
+            url: canonicalUrl,
+            type: 'website',
+            locale: isAr ? 'ar_MA' : 'fr_MA',
+        }
+    };
+}
 
 const CITIES = [
     { name: 'Marrakech', nameAr: 'مراكش', slug: 'marrakech', active: true, image: 'https://images.unsplash.com/photo-1597212618440-806262de4f6b?auto=format&fit=crop&q=80&w=600' },
@@ -29,12 +63,6 @@ const CITIES = [
 ];
 
 import { useTranslations } from 'next-intl';
-
-interface Props {
-    params: {
-        locale: string;
-    };
-}
 
 export default function RentAgenciesPage({ params: { locale } }: Props) {
     const t = useTranslations('RentAgencies.Landing');

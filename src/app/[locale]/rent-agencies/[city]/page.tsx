@@ -45,8 +45,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         alternates: {
             canonical: `${baseUrl}/${locale}${path}`,
             languages: {
-                'ar': `${baseUrl}/ar${path}`,
-                'fr': `${baseUrl}/fr${path}`,
+                'ar-MA': `${baseUrl}/ar${path}`,
+                'fr-MA': `${baseUrl}/fr${path}`,
+                'x-default': `${baseUrl}/ar${path}`,
             }
         },
         openGraph: {

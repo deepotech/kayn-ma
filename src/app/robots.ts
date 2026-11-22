@@ -8,8 +8,11 @@ export default function robots(): MetadataRoute.Robots {
             disallow: [
                 '/api/',
                 '/dashboard/',
+                '/*/dashboard/',
                 '/admin/',
+                '/*/admin/',
                 '/post',
+                '/*/post',
                 '/*?*utm_*',
                 '/*?*fbclid=*',
                 '/*?*gclid=*',

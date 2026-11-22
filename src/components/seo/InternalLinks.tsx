@@ -1,14 +1,22 @@
 'use client';
 
 import { Link } from '@/navigation';
-import { CITIES, BRANDS } from '@/constants/data';
+import { BRANDS } from '@/constants/data';
+import { getInternalLinkCities, City } from '@/lib/city-seo';
 import { useLocale } from 'next-intl';
 
-export default function InternalLinks() {
+interface InternalLinksProps {
+    qualifiedCities?: City[];
+}
+
+export default function InternalLinks({ qualifiedCities }: InternalLinksProps = {}) {
     const locale = useLocale();
 
-    // Top 8 Cities
-    const topCities = CITIES.slice(0, 8);
+    // Top curated & qualified cities from centralized City SEO policy
+    const topCities = qualifiedCities && qualifiedCities.length > 0
+        ? qualifiedCities.slice(0, 8)
+        : getInternalLinkCities();
+
     // Top 8 Brands
     const topBrands = BRANDS.slice(0, 8);
 
@@ -31,12 +39,12 @@ export default function InternalLinks() {
                         </h3>
                         <ul className="space-y-2">
                             {topCities.map(city => (
-                                <li key={city.id}>
+                                <li key={city.slug}>
                                     <Link
-                                        href={`/cars/city/${city.id}`}
+                                        href={`/cars/city/${city.slug}`}
                                         className="text-gray-600 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 text-sm transition-colors"
                                     >
-                                        {locale === 'ar' ? `سيارات للبيع في ${city.ar}` : `Voitures à vendre à ${city.fr}`}
+                                        {locale === 'ar' ? `سيارات للبيع في ${city.name.ar}` : `Voitures à vendre à ${city.name.fr}`}
                                     </Link>
                                 </li>
                             ))}
@@ -52,7 +60,7 @@ export default function InternalLinks() {
                             {topBrands.map(brand => (
                                 <li key={brand.id}>
                                     <Link
-                                        href={`/search?brand=${brand.name}`}
+                                        href={`/cars/brand/${brand.id}`}
                                         className="text-gray-600 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 text-sm transition-colors"
                                     >
                                         {locale === 'ar' ? `سيارات ${brand.name} للبيع` : `Voitures ${brand.name} occasion`}

@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/Button';
 import { Chrome, Mail, Eye, EyeOff, Loader2, Car } from 'lucide-react';
 import { Link } from '@/navigation';
 import { verifyAdminRole } from '@/app/actions/admin';
-
 import { useSearchParams } from 'next/navigation'; // Correct import for App Router
+import { getSafeRedirect } from '@/lib/auth-redirect';
 
 export default function LoginPage() {
     const t = useTranslations('Auth');
@@ -17,7 +17,7 @@ export default function LoginPage() {
     const { user, loading, signInWithEmail, signUpWithEmail, signInWithGoogle } = useAuth();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const redirectPath = searchParams.get('redirect') || '/';
+    const rawRedirect = searchParams.get('redirect');
 
     const locale = useLocale();
     const isRtl = locale === 'ar';
@@ -28,6 +28,23 @@ export default function LoginPage() {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const navigateAfterAuth = (isAdmin: boolean) => {
+        const defaultDestination = isAdmin ? '/admin' : '/';
+        const destination = getSafeRedirect(rawRedirect, defaultDestination);
+
+        // If admin and no explicit non-root redirect was requested, go to /admin
+        if (isAdmin && (destination.path === '/' || !rawRedirect)) {
+            router.push('/admin');
+            return;
+        }
+
+        if (destination.locale) {
+            router.push(destination.path, { locale: destination.locale });
+        } else {
+            router.push(destination.path);
+        }
+    };
 
     // Redirect if already logged in and session is synced
     // Redirect logic moved to handleLogin
@@ -53,14 +70,10 @@ export default function LoginPage() {
                 // signInWithEmail awaits session sync; throws if session creation failed
                 await signInWithEmail(email, password);
                 const { isAdmin } = await verifyAdminRole(email);
-                if (isAdmin) {
-                    router.push('/admin');
-                } else {
-                    router.push('/');
-                }
+                navigateAfterAuth(isAdmin);
             } else {
                 await signUpWithEmail(email, password);
-                router.push('/');
+                navigateAfterAuth(false);
             }
         } catch (err: unknown) {
             const error = err as { code?: string; message?: string };
@@ -92,13 +105,9 @@ export default function LoginPage() {
             const result = await signInWithGoogle();
             if (result?.user?.email) {
                 const { isAdmin } = await verifyAdminRole(result.user.email);
-                if (isAdmin) {
-                    router.push('/admin');
-                } else {
-                    router.push('/');
-                }
+                navigateAfterAuth(isAdmin);
             } else {
-                router.push('/');
+                navigateAfterAuth(false);
             }
         } catch (err: unknown) {
             const error = err as { code?: string; message?: string };

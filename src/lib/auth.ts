@@ -10,6 +10,26 @@ export interface AuthUser {
     dbUserId: string;
 }
 
+// In-process cache for verified user profiles (30-second TTL)
+// Avoids repeated DB queries on concurrent and sequential requests
+interface CachedAuthUser {
+    user: AuthUser;
+    expiresAt: number;
+}
+const authUserCache = new Map<string, CachedAuthUser>();
+const AUTH_CACHE_TTL_MS = 30_000;
+
+/**
+ * Clear the auth user cache for a specific UID or all users
+ */
+export function clearAuthUserCache(uid?: string) {
+    if (uid) {
+        authUserCache.delete(uid);
+    } else {
+        authUserCache.clear();
+    }
+}
+
 /**
  * Verify Firebase token from request headers (or session cookie) and get user data from PostgreSQL
  */
@@ -41,7 +61,8 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
             const sessionCookie = request.cookies.get('session')?.value;
             if (sessionCookie) {
                 try {
-                    const decodedSession = await auth.verifySessionCookie(sessionCookie, true);
+                    // Fast local signature verification without remote HTTPS checkRevoked roundtrip
+                    const decodedSession = await auth.verifySessionCookie(sessionCookie, false);
                     uid = decodedSession.uid;
                     email = decodedSession.email || null;
                     name = decodedSession.name || null;
@@ -55,19 +76,28 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
             return null;
         }
 
-        // Query user from PostgreSQL via Prisma
+        // Check in-process cache first
+        const cached = authUserCache.get(uid);
+        if (cached && Date.now() < cached.expiresAt) {
+            return cached.user;
+        }
+
+        // Query user from PostgreSQL via Prisma with targeted select projection
         let dbUser = await prisma.user.findUnique({
-            where: { firebaseUid: uid }
+            where: { firebaseUid: uid },
+            select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
         });
 
         if (!dbUser && email) {
             dbUser = await prisma.user.findUnique({
-                where: { email: email.toLowerCase() }
+                where: { email: email.toLowerCase() },
+                select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
             });
             if (dbUser) {
                 dbUser = await prisma.user.update({
                     where: { id: dbUser.id },
-                    data: { firebaseUid: uid }
+                    data: { firebaseUid: uid },
+                    select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
                 });
             }
         }
@@ -81,7 +111,8 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
                         displayName: name || '',
                         role: 'user',
                         isBanned: false,
-                    }
+                    },
+                    select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
                 });
             } catch {
                 dbUser = await prisma.user.findFirst({
@@ -90,7 +121,8 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
                             { firebaseUid: uid },
                             ...(email ? [{ email: email.toLowerCase() }] : [])
                         ]
-                    }
+                    },
+                    select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
                 });
             }
         }
@@ -105,13 +137,21 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
             ? 'admin'
             : (dbUser.role === 'moderator' ? 'moderator' : 'user');
 
-        return {
+        const authUser: AuthUser = {
             uid,
             email: userEmail,
             role,
             isBanned,
             dbUserId: dbUser.id,
         };
+
+        // Cache the verified user profile
+        authUserCache.set(uid, {
+            user: authUser,
+            expiresAt: Date.now() + AUTH_CACHE_TTL_MS
+        });
+
+        return authUser;
     } catch (error: unknown) {
         console.error('[verifyAuth] Auth verification failed:', error);
         return null;

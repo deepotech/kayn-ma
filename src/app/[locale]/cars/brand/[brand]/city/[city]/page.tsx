@@ -1,4 +1,5 @@
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
+import { cache } from 'react';
 import Link from 'next/link';
 import prisma from '@/lib/db';
 import ListingCard from '@/components/listings/ListingCard';
@@ -6,7 +7,8 @@ import SeoHeader from '@/components/seo/SeoHeader';
 import InternalLinks from '@/components/seo/InternalLinks';
 import { BRANDS } from '@/constants/data';
 import { carCatalog } from '@/constants/car-brands-models';
-import { CITIES } from '@/constants/cities';
+import { CITIES, getCanonicalCitySlug } from '@/constants/cities';
+import { isBrandCityIndexable } from '@/lib/brand-city-seo';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,16 +26,54 @@ function getBrandData(brandSlug: string) {
 }
 
 function getCityData(citySlug: string) {
-    const lower = citySlug.toLowerCase();
-    const city = CITIES.find(c => c.slug === lower);
+    let lower = citySlug.toLowerCase();
+    try {
+        lower = decodeURIComponent(lower);
+    } catch {}
+    const canonical = getCanonicalCitySlug(lower);
+    const targetSlug = canonical || lower;
+    const city = CITIES.find(c => c.slug === targetSlug);
     if (!city) return null;
     return { slug: city.slug, ar: city.name.ar, fr: city.name.fr };
 }
 
+const getBrandCityListings = cache(async (brandSlug: string, citySlug: string) => {
+    const lowerCity = citySlug.toLowerCase();
+    const citySlugs = lowerCity === 'sale' ? ['sale', 'salé'] : [citySlug];
+    const listings = await prisma.listing.findMany({
+        where: {
+            brandSlug: { equals: brandSlug, mode: 'insensitive' },
+            city: { slug: { in: citySlugs, mode: 'insensitive' } },
+            status: 'approved',
+            visibility: 'public'
+        },
+        orderBy: [
+            { isFeatured: 'desc' },
+            { publishedAt: 'desc' },
+            { createdAt: 'desc' }
+        ],
+        take: 30,
+        include: { city: true }
+    });
+
+    return JSON.parse(JSON.stringify(listings));
+});
+
 export async function generateMetadata({ params: { brand, city, locale } }: { params: { brand: string; city: string; locale: string } }) {
+    const canonicalCitySlug = getCanonicalCitySlug(city);
+    if (canonicalCitySlug) {
+        if (canonicalCitySlug === 'sale') {
+            permanentRedirect(`/${locale}/cars/brand/${brand}/city/sale`);
+        }
+        permanentRedirect(`/${locale}/cars/brand/${brand}/city/${canonicalCitySlug}`);
+    }
+
     const brandData = getBrandData(brand);
     const cityData = getCityData(city);
     if (!brandData || !cityData) return {};
+
+    const listings = await getBrandCityListings(brandData.slug, cityData.slug);
+    const hasListings = isBrandCityIndexable(listings.length);
 
     const brandName = locale === 'ar' ? brandData.ar : brandData.fr;
     const cityName = locale === 'ar' ? cityData.ar : cityData.fr;
@@ -53,6 +93,7 @@ export async function generateMetadata({ params: { brand, city, locale } }: { pa
             absolute: title,
         },
         description,
+        robots: hasListings ? undefined : { index: false, follow: true },
         alternates: {
             canonical: canonicalUrl,
             languages: {
@@ -71,27 +112,15 @@ export async function generateMetadata({ params: { brand, city, locale } }: { pa
     };
 }
 
-async function getBrandCityListings(brandSlug: string, citySlug: string) {
-    const listings = await prisma.listing.findMany({
-        where: {
-            brandSlug: { equals: brandSlug, mode: 'insensitive' },
-            city: { slug: { equals: citySlug, mode: 'insensitive' } },
-            status: 'approved',
-            visibility: 'public'
-        },
-        orderBy: [
-            { isFeatured: 'desc' },
-            { publishedAt: 'desc' },
-            { createdAt: 'desc' }
-        ],
-        take: 30,
-        include: { city: true }
-    });
-
-    return JSON.parse(JSON.stringify(listings));
-}
-
 export default async function BrandCityCarsPage({ params: { brand, city, locale } }: { params: { brand: string; city: string; locale: string } }) {
+    const canonicalCitySlug = getCanonicalCitySlug(city);
+    if (canonicalCitySlug) {
+        if (canonicalCitySlug === 'sale') {
+            permanentRedirect(`/${locale}/cars/brand/${brand}/city/sale`);
+        }
+        permanentRedirect(`/${locale}/cars/brand/${brand}/city/${canonicalCitySlug}`);
+    }
+
     const brandData = getBrandData(brand);
     const cityData = getCityData(city);
     if (!brandData || !cityData) {
@@ -142,7 +171,7 @@ export default async function BrandCityCarsPage({ params: { brand, city, locale 
                 '@type': 'ListItem',
                 position: index + 1,
                 name: crumb.label,
-                item: `https://www.cayn.ma/${locale}${crumb.href}`
+                item: `https://www.cayn.ma/${locale}${crumb.href === '/' ? '' : crumb.href}`
             }))
         }
     };
@@ -162,12 +191,12 @@ export default async function BrandCityCarsPage({ params: { brand, city, locale 
 
             <div className="container mx-auto px-4 pb-16">
                 <div className="flex items-center justify-between mb-6">
-                    <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+                    <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
                         {title}
                         <span className="text-gray-500 font-normal text-lg ms-2">
                             ({count})
                         </span>
-                    </h1>
+                    </h2>
                 </div>
 
                 {listings.length > 0 ? (

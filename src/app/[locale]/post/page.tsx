@@ -363,15 +363,24 @@ function PostAdForm() {
         setStepError(null);
 
         try {
+            const token = await user.getIdToken();
+
             // Upload images first if any new files present
             let uploadedImages: { url: string; publicId: string }[] = [];
 
             if (images.length > 0) {
                 const compressedImages = await Promise.all(images.map((img) => compressImage(img)));
 
-                const uploadResponse = await axios.post('/api/upload', {
-                    images: compressedImages,
-                });
+                const uploadResponse = await axios.post(
+                    '/api/upload',
+                    { images: compressedImages },
+                    {
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${token}`,
+                        },
+                    }
+                );
 
                 if (uploadResponse.data.success) {
                     uploadedImages = uploadResponse.data.images;
@@ -402,7 +411,6 @@ function PostAdForm() {
                 currency: 'MAD',
             };
 
-            const token = await user.getIdToken();
             console.log('[PostAd] Sending POST /api/listings with Authorization Bearer header');
 
             await axios.post('/api/listings', payload, {

@@ -12,7 +12,7 @@ interface SpecsGridProps {
     model: string;
     modelSlug?: string;
     year: number;
-    mileage: number;
+    mileage: number | null | undefined;
     fuelType: string;
     transmission: string;
     city?: string;
@@ -58,7 +58,7 @@ export default function SpecsGrid({
         {
             icon: Gauge,
             label: t('mileage'),
-            value: `${mileage.toLocaleString()} km`,
+            value: mileage !== null && mileage !== undefined ? `${mileage.toLocaleString()} km` : '—',
             href: null // Mileage usually not filterable like this
         },
         {

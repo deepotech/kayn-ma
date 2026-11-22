@@ -44,13 +44,16 @@ export async function getListings(searchParams: SearchParams, slugFilters: SeoFi
     }
 
     // Keyword search across title and description
-    if (searchParams.q) {
-        where.OR = [
-            { title: { contains: searchParams.q, mode: 'insensitive' } },
-            { description: { contains: searchParams.q, mode: 'insensitive' } },
-            { brandLabel: { contains: searchParams.q, mode: 'insensitive' } },
-            { carModelLabel: { contains: searchParams.q, mode: 'insensitive' } },
-        ];
+    if (searchParams.q && typeof searchParams.q === 'string') {
+        const searchTerm = searchParams.q.trim().slice(0, 100);
+        if (searchTerm.length > 0) {
+            where.OR = [
+                { title: { contains: searchTerm, mode: 'insensitive' } },
+                { description: { contains: searchTerm, mode: 'insensitive' } },
+                { brandLabel: { contains: searchTerm, mode: 'insensitive' } },
+                { carModelLabel: { contains: searchTerm, mode: 'insensitive' } },
+            ];
+        }
     }
 
     // Price range
@@ -93,13 +96,16 @@ export async function getListingsPaginated(searchParams: SearchParams, options?:
     if (searchParams.bodyType) where.bodyTypeSlug = searchParams.bodyType;
     if (searchParams.city) where.city = { slug: searchParams.city };
 
-    if (searchParams.q) {
-        where.OR = [
-            { title: { contains: searchParams.q, mode: 'insensitive' } },
-            { description: { contains: searchParams.q, mode: 'insensitive' } },
-            { brandLabel: { contains: searchParams.q, mode: 'insensitive' } },
-            { carModelLabel: { contains: searchParams.q, mode: 'insensitive' } },
-        ];
+    if (searchParams.q && typeof searchParams.q === 'string') {
+        const searchTerm = searchParams.q.trim().slice(0, 100);
+        if (searchTerm.length > 0) {
+            where.OR = [
+                { title: { contains: searchTerm, mode: 'insensitive' } },
+                { description: { contains: searchTerm, mode: 'insensitive' } },
+                { brandLabel: { contains: searchTerm, mode: 'insensitive' } },
+                { carModelLabel: { contains: searchTerm, mode: 'insensitive' } },
+            ];
+        }
     }
     if (searchParams.minPrice || searchParams.maxPrice) {
         where.price = {};

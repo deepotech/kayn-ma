@@ -50,8 +50,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         alternates: {
             canonical: `https://www.cayn.ma/${locale}/rent-agencies/${city}/${slug}/${vehicleSlug}`,
             languages: {
-                ar: `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}/${vehicleSlug}`,
-                fr: `https://www.cayn.ma/fr/rent-agencies/${city}/${slug}/${vehicleSlug}`,
+                'ar-MA': `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}/${vehicleSlug}`,
+                'fr-MA': `https://www.cayn.ma/fr/rent-agencies/${city}/${slug}/${vehicleSlug}`,
+                'x-default': `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}/${vehicleSlug}`,
             }
         },
         openGraph: {

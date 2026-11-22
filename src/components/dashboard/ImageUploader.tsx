@@ -25,7 +25,7 @@ function fileToBase64(file: File): Promise<string> {
     });
 }
 
-export default function ImageUploader({ images, onImagesChange, maxImages = 8, locale }: ImageUploaderProps) {
+export default function ImageUploader({ images, onImagesChange, maxImages = 10, locale }: ImageUploaderProps) {
     const isRtl = locale === 'ar';
     const inputRef = useRef<HTMLInputElement>(null);
     const [isDragging, setIsDragging] = useState(false);

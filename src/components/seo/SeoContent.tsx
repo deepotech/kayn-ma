@@ -1,6 +1,5 @@
-// Removed invalid import
-import { useTranslations } from 'next-intl';
 import { getTranslations } from 'next-intl/server';
+import Link from 'next/link';
 
 interface SeoContentProps {
     filters: {
@@ -90,10 +89,10 @@ export default async function SeoContent({ filters, locale }: SeoContentProps) {
                         <div className="bg-gray-50 dark:bg-zinc-900 p-4 rounded-lg">
                             <h3 className="font-bold text-sm mb-2">{locale === 'ar' ? 'مدن رائجة' : 'Villes Populaires'}</h3>
                             <div className="flex flex-wrap gap-2 text-sm text-blue-600">
-                                <span className="cursor-pointer hover:underline">Casablanca</span>
-                                <span className="cursor-pointer hover:underline">Rabat</span>
-                                <span className="cursor-pointer hover:underline">Marrakech</span>
-                                <span className="cursor-pointer hover:underline">Tanger</span>
+                                <Link href={`/${locale}/cars/city/casablanca`} className="cursor-pointer hover:underline">Casablanca</Link>
+                                <Link href={`/${locale}/cars/city/rabat`} className="cursor-pointer hover:underline">Rabat</Link>
+                                <Link href={`/${locale}/cars/city/marrakech`} className="cursor-pointer hover:underline">Marrakech</Link>
+                                <Link href={`/${locale}/cars/city/tanger`} className="cursor-pointer hover:underline">Tanger</Link>
                             </div>
                         </div>
                     )}

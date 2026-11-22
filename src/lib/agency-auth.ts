@@ -25,7 +25,7 @@ export async function getAuthenticatedUser(request?: NextRequest): Promise<Authe
                 const token = authHeader.substring(7).trim();
                 if (token) {
                     // In test / non-production environments: support synthetic test tokens (e.g. test:uid)
-                    if ((process.env.NODE_ENV !== 'production' || process.env.ALLOW_TEST_AUTH === '1') && token.startsWith('test:')) {
+                    if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_AUTH === '1' && token.startsWith('test:')) {
                         firebaseUid = token.substring(5);
                         email = `${firebaseUid}@cayn.ma`;
                     } else {

@@ -1,8 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import dbConnect from '@/lib/db';
-import RentAgency from '@/models/RentAgency';
+import prisma from '@/lib/db';
 import { verifyAdminRole } from '@/app/actions/admin';
 import { getCurrentUser } from '@/lib/server-auth';
 
@@ -22,9 +21,11 @@ async function checkAdminAuth() {
 export async function updateAgencyStatus(id: string, status: 'active' | 'pending' | 'suspended' | 'rejected') {
     try {
         await checkAdminAuth();
-        await dbConnect();
 
-        await RentAgency.findByIdAndUpdate(id, { status });
+        await prisma.business.update({
+            where: { id },
+            data: { status }
+        });
 
         revalidatePath('/[locale]/admin/agencies');
         revalidatePath('/[locale]/rent-agencies'); // Clear cache for public pages
@@ -38,9 +39,10 @@ export async function updateAgencyStatus(id: string, status: 'active' | 'pending
 export async function deleteAgency(id: string) {
     try {
         await checkAdminAuth();
-        await dbConnect();
 
-        await RentAgency.findByIdAndDelete(id);
+        await prisma.business.delete({
+            where: { id }
+        });
 
         revalidatePath('/[locale]/admin/agencies');
         revalidatePath('/[locale]/rent-agencies');
@@ -54,10 +56,35 @@ export async function deleteAgency(id: string) {
 export async function updateAgency(id: string, data: Partial<any>) {
     try {
         await checkAdminAuth();
-        await dbConnect();
 
-        // Prevent updating sensitive fields if necessary (none for now)
-        await RentAgency.findByIdAndUpdate(id, data);
+        const updateData: any = {};
+        if (data.name !== undefined) updateData.name = data.name;
+        if (data.slug !== undefined) updateData.slug = data.slug;
+        if (data.address !== undefined) updateData.address = data.address;
+        if (data.phone !== undefined) updateData.phone = data.phone;
+        if (data.website !== undefined) updateData.website = data.website;
+        if (data.status !== undefined) updateData.status = data.status;
+        if (data.source !== undefined) updateData.source = data.source;
+        if (data.photos !== undefined) updateData.photos = data.photos;
+        if (data.location?.lat !== undefined) updateData.lat = Number(data.location.lat);
+        if (data.location?.lng !== undefined) updateData.lng = Number(data.location.lng);
+        if (data.lat !== undefined) updateData.lat = Number(data.lat);
+        if (data.lng !== undefined) updateData.lng = Number(data.lng);
+
+        if (data.city) {
+            const citySlug = data.city.toLowerCase().trim().replace(/\s+/g, '-');
+            const city = await prisma.city.upsert({
+                where: { slug: citySlug },
+                update: {},
+                create: { name: data.city, slug: citySlug }
+            });
+            updateData.cityId = city.id;
+        }
+
+        await prisma.business.update({
+            where: { id },
+            data: updateData
+        });
 
         revalidatePath('/[locale]/admin/agencies');
         revalidatePath('/[locale]/rent-agencies');
@@ -71,11 +98,43 @@ export async function updateAgency(id: string, data: Partial<any>) {
 export async function createAgency(data: any) {
     try {
         await checkAdminAuth();
-        await dbConnect();
 
-        // Ensure status is pending or active based on input/default?
-        // If created by admin, default active
-        await RentAgency.create({ ...data, status: data.status || 'active' });
+        let cityId = data.cityId;
+        if (!cityId && data.city) {
+            const citySlug = data.city.toLowerCase().trim().replace(/\s+/g, '-');
+            const city = await prisma.city.upsert({
+                where: { slug: citySlug },
+                update: {},
+                create: { name: data.city, slug: citySlug }
+            });
+            cityId = city.id;
+        }
+        if (!cityId) {
+            const defaultCity = await prisma.city.findFirst();
+            cityId = defaultCity?.id || '';
+        }
+
+        const slug = (data.slug || data.name || `agency-${Date.now()}`)
+            .toLowerCase()
+            .trim()
+            .replace(/\s+/g, '-')
+            .replace(/[^\w\-]+/g, '');
+
+        await prisma.business.create({
+            data: {
+                name: data.name,
+                slug,
+                cityId,
+                address: data.address || '',
+                phone: data.phone || null,
+                website: data.website || null,
+                status: data.status || 'active',
+                lat: data.location?.lat ? Number(data.location.lat) : (data.lat ? Number(data.lat) : null),
+                lng: data.location?.lng ? Number(data.location.lng) : (data.lng ? Number(data.lng) : null),
+                photos: Array.isArray(data.photos) ? data.photos : [],
+                source: data.source || 'manual'
+            }
+        });
 
         revalidatePath('/[locale]/admin/agencies');
         revalidatePath('/[locale]/rent-agencies');

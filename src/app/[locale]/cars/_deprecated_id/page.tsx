@@ -24,10 +24,20 @@ async function getListing(id: string) {
     }
 }
 
+// This is a deprecated route kept for backward compatibility only.
+// All URLs served here are either broken or redirect to notFound().
+// Explicitly marked noindex to prevent search engine indexation.
+export const metadata = {
+    robots: { index: false, follow: false },
+};
+
 export async function generateMetadata({ params: { id, locale } }: any) {
     const listing = await getListing(id);
 
-    if (!listing) return { title: 'Not Found' };
+    // Always include noindex regardless of whether a listing is found
+    const noindex = { robots: { index: false, follow: false } };
+
+    if (!listing) return { title: 'Not Found', ...noindex };
 
     const purposeLabel = locale === 'ar'
         ? (listing.purpose === 'rent' ? 'للكراء' : 'للبيع')
@@ -44,6 +54,7 @@ export async function generateMetadata({ params: { id, locale } }: any) {
             images: listing.images?.[0]?.url ? [listing.images[0].url] : [],
             type: 'website',
         },
+        ...noindex,
     };
 }
 
@@ -93,7 +104,7 @@ export default async function ListingPage({ params: { id, locale } }: any) {
             price: listing.price,
             itemCondition: 'https://schema.org/UsedCondition',
             availability: listing.status === 'active' ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
-            url: `https://cayn.ma/${locale}/cars/${id}`,
+            url: `https://www.cayn.ma/${locale}/cars/${id}`,
             seller: {
                 '@type': listing.sellerType === 'agency' ? 'Organization' : 'Person',
                 name: listing.sellerName || 'Vendeur'

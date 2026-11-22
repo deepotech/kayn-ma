@@ -3,9 +3,18 @@ import { getTranslations } from 'next-intl/server';
 
 export async function generateMetadata({ params: { locale } }: { params: { locale: string } }) {
     const t = await getTranslations({ locale, namespace: 'Privacy' });
+    const canonicalUrl = `https://www.cayn.ma/${locale}/privacy`;
     return {
         title: `${t('title')} | Cayn.ma`,
         description: t('introduction').substring(0, 150) + '...',
+        alternates: {
+            canonical: canonicalUrl,
+            languages: {
+                'ar-MA': 'https://www.cayn.ma/ar/privacy',
+                'fr-MA': 'https://www.cayn.ma/fr/privacy',
+                'x-default': 'https://www.cayn.ma/ar/privacy',
+            },
+        },
     };
 }
 

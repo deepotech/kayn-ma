@@ -33,9 +33,15 @@ export async function generateMetadata({ params: { locale }, searchParams }: { p
         }
     }
 
-    const title = locale === 'ar'
+    const baseTitle = locale === 'ar'
         ? `سيارات مستعملة للبيع في المغرب | Cayn.ma`
         : `Voitures d'occasion à vendre au Maroc | Cayn.ma`;
+
+    const title = page > 1
+        ? (locale === 'ar'
+            ? `سيارات مستعملة للبيع في المغرب - صفحة ${page} | Cayn.ma`
+            : `Voitures d'occasion à vendre au Maroc - Page ${page} | Cayn.ma`)
+        : baseTitle;
 
     const description = locale === 'ar'
         ? `تصفح سيارات مستعملة للبيع في المغرب، حسب المدينة أو الماركة أو نوع السيارة، وتواصل مباشرة مع البائعين على Cayn.ma.`
@@ -212,7 +218,7 @@ export default async function CarsPage({
                 '@type': 'ListItem',
                 position: index + 1,
                 name: crumb.label,
-                item: `https://cayn.ma${crumb.href}`
+                item: `https://www.cayn.ma${crumb.href}`
             }))
         }
     };
@@ -319,8 +325,8 @@ export default async function CarsPage({
                         {listings.length > 0 ? (
                             <>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                                    {listings.map((listing: any) => (
-                                        <ListingCard key={listing.id || listing._id} listing={listing} />
+                                    {listings.map((listing: any, idx: number) => (
+                                        <ListingCard key={listing.id || listing._id} listing={listing} priority={idx < 4} />
                                     ))}
                                 </div>
 

@@ -1,40 +1,23 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Follow from '@/models/Follow';
-import Listing from '@/models/Listing';
-import User from '@/models/User';
-import { auth } from '@/lib/firebase-admin';
-
-// Helper to verify Firebase token
-async function verifyAuth(request: NextRequest): Promise<string | null> {
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) return null;
-
-    const token = authHeader.split('Bearer ')[1];
-    try {
-        const decodedToken = await auth.verifyIdToken(token);
-        return decodedToken.uid;
-    } catch {
-        return null;
-    }
-}
+import prisma from '@/lib/db';
+import { verifyAuth } from '@/lib/auth';
 
 // GET /api/following - Get followed sellers & their latest listings
 export async function GET(request: NextRequest) {
     try {
-        const userId = await verifyAuth(request);
-        if (!userId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
-
-        await dbConnect();
+        const userId = authUser.uid;
 
         // 1. Get all following IDs
-        const follows = await Follow.find({ followerId: userId })
-            .sort({ createdAt: -1 })
-            .select('followingId')
-            .lean();
+        const follows = await prisma.follow.findMany({
+            where: { followerId: userId },
+            orderBy: { createdAt: 'desc' },
+            select: { followingId: true }
+        });
 
         if (!follows.length) {
             return NextResponse.json({ success: true, data: [] });
@@ -42,47 +25,58 @@ export async function GET(request: NextRequest) {
 
         const followingIds = follows.map(f => f.followingId);
 
-        // 2. Fetch seller details and their latest listings
-        // We'll process this in parallel for efficiency
+        // 2. Fetch seller details
+        const sellers = await prisma.user.findMany({
+            where: {
+                OR: [
+                    { firebaseUid: { in: followingIds } },
+                    { id: { in: followingIds } }
+                ]
+            },
+            select: { id: true, firebaseUid: true, displayName: true, email: true }
+        });
 
-        // Get user details
-        const sellers = await User.find({ firebaseUid: { $in: followingIds } })
-            .select('firebaseUid displayName email photoURL') // Adjust fields based on your User model
-            .lean();
-
-        const sellersMap = new Map(sellers.map(s => [s.firebaseUid, s]));
+        const sellersMap = new Map();
+        for (const s of sellers) {
+            if (s.firebaseUid) sellersMap.set(s.firebaseUid, s);
+            if (s.id) sellersMap.set(s.id, s);
+        }
 
         // Fetch latest listings for each seller
         const results = await Promise.all(followingIds.map(async (sellerId) => {
             const seller = sellersMap.get(sellerId);
-            if (!seller) return null; // Should not happen ideally
+            if (!seller) return null;
 
             // Get latest 4 active listings for this seller
-            const listings = await Listing.find({
-                userId: sellerId,
-                status: 'approved',
-                visibility: 'public'
-            })
-                .sort({ publishedAt: -1 })
-                .limit(4)
-                .select('title price currency images year mileage fuelType transmission brand carModel city slug')
-                .lean();
-
-            // If seller has no active listings, we still show them? 
-            // Yes, user follows the SELLER, not just listings. 
-            // But maybe we want to filter empty ones? For now let's keep them.
+            const listings = await prisma.listing.findMany({
+                where: {
+                    OR: [
+                        { userId: seller.firebaseUid },
+                        { userId: seller.id }
+                    ],
+                    status: 'approved',
+                    visibility: 'public'
+                },
+                orderBy: [
+                    { publishedAt: 'desc' },
+                    { createdAt: 'desc' }
+                ],
+                take: 4,
+                include: { city: true }
+            });
 
             return {
                 seller: {
-                    id: seller.firebaseUid,
-                    name: seller.displayName || 'Unknown Seller',
-                    // Fallback to email username if no display name
-                    // In real app, user model might have more details
+                    id: seller.firebaseUid || seller.id,
+                    name: seller.displayName || seller.email?.split('@')[0] || 'Unknown Seller',
                 },
                 listings: listings.map(l => ({
                     ...l,
-                    _id: l._id.toString(),
-                    // Flatten some fields if needed for UI, but frontend can handle nested
+                    _id: l.id,
+                    id: l.id,
+                    brand: { label: l.brandLabel, slug: l.brandSlug },
+                    carModel: { label: l.carModelLabel, slug: l.carModelSlug },
+                    city: { label: l.city?.name || '', slug: l.city?.slug || '' }
                 }))
             };
         }));
@@ -91,7 +85,6 @@ export async function GET(request: NextRequest) {
         const data = results.filter(Boolean);
 
         return NextResponse.json({ success: true, data });
-
     } catch (error) {
         console.error('Error fetching following feed:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

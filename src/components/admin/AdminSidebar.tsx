@@ -13,7 +13,8 @@ import {
     LogOut,
     X,
     Shield,
-    BadgeCheck
+    BadgeCheck,
+    Inbox
 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
 
@@ -40,6 +41,12 @@ export default function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
             labelAr: 'إدارة الإعلانات',
             labelFr: 'Gestion Annonces',
             href: `/${locale}/admin/listings`
+        },
+        {
+            icon: Inbox,
+            labelAr: 'استيراد السيارات (FB)',
+            labelFr: 'Import Véhicules (FB)',
+            href: `/${locale}/admin/imports`
         },
         {
             icon: Users,

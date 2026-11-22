@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { Prisma } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdmin, clearAuthUserCache } from '@/lib/auth';
 
 // PATCH /api/admin/users/[id]
 export async function PATCH(
@@ -34,10 +34,24 @@ export async function PATCH(
         }
 
         if (bannedUntil !== undefined) {
-            updateData.bannedUntil = bannedUntil ? new Date(bannedUntil) : null;
+            if (bannedUntil === null) {
+                updateData.bannedUntil = null;
+            } else {
+                const d = new Date(bannedUntil);
+                if (isNaN(d.getTime())) {
+                    return NextResponse.json({ error: 'Invalid bannedUntil date format' }, { status: 400 });
+                }
+                updateData.bannedUntil = d;
+            }
         }
 
-        if (role) {
+        if (role !== undefined) {
+            if (authResult.user.role !== 'admin') {
+                return NextResponse.json({ error: 'Forbidden: Only administrators can modify user roles' }, { status: 403 });
+            }
+            if (!['user', 'moderator', 'admin'].includes(role)) {
+                return NextResponse.json({ error: 'Invalid role. Must be user, moderator, or admin' }, { status: 400 });
+            }
             updateData.role = role;
         }
 
@@ -45,6 +59,10 @@ export async function PATCH(
             where: { id },
             data: updateData,
         });
+
+        if (user.firebaseUid) {
+            clearAuthUserCache(user.firebaseUid);
+        }
 
         return NextResponse.json({
             success: true,

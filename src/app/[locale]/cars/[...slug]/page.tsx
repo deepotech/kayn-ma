@@ -1,11 +1,19 @@
 import { notFound, redirect } from 'next/navigation';
+import { cache } from 'react';
 import prisma from '@/lib/db';
-import JsonLd from '@/components/seo/JsonLd';
 import ListingDetail from '@/components/listings/ListingDetail';
 import { isValidObjectId, parseSeoSlugs } from '@/lib/seo-utils';
 import { normalizeListing } from '@/lib/listings/normalizeListing';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60; // 60-second ISR caching for listing detail pages
+
+// Deduplicate database queries between generateMetadata and DynamicCarPage
+const getListingById = cache(async (id: string) => {
+    return prisma.listing.findUnique({
+        where: { id },
+        include: { city: true }
+    });
+});
 
 function getLegacyTargetUrl(slug: string[], locale: string): string | null {
     if (slug.length === 1 && slug[0].toLowerCase() === 'search') {
@@ -159,11 +167,10 @@ export async function generateMetadata({ params: { slug, locale } }: { params: {
     // Case 1: Listing Detail
     if (isValidObjectId(idOrFirstSlug) && slug.length === 1) {
         try {
-            const rawListing = await prisma.listing.findUnique({
-                where: { id: idOrFirstSlug },
-                include: { city: true }
-            });
-            if (!rawListing) return { title: 'Not Found' };
+            const rawListing = await getListingById(idOrFirstSlug);
+            if (!rawListing || rawListing.status !== 'approved' || rawListing.visibility !== 'public') {
+                return { title: 'Not Found' };
+            }
             const l = normalizeListing(rawListing) as any;
 
             const brand = getListingBrand(rawListing, locale);
@@ -225,49 +232,15 @@ export default async function DynamicCarPage({
 
     // 1. Check if it's a Listing Detail Page
     if (isValidObjectId(idOrFirstSlug) && slug.length === 1) {
-        const rawListing = await prisma.listing.findUnique({
-            where: { id: idOrFirstSlug },
-            include: { city: true }
-        }) as any;
+        const rawListing = await getListingById(idOrFirstSlug) as any;
 
-        if (!rawListing) {
+        if (!rawListing || rawListing.status !== 'approved' || rawListing.visibility !== 'public') {
             notFound();
         }
 
         const l = normalizeListing(rawListing) as any;
-        const brandLabel = (typeof l.brand === 'object' ? (l.brand?.label || l.brand?.name) : l.brand) || '';
-        const modelLabel = (typeof l.carModel === 'object' ? (l.carModel?.label || l.carModel?.name) : l.carModel) || '';
 
-        const productJsonLd = {
-            "@context": "https://schema.org/",
-            "@type": "Product",
-            "name": `${brandLabel} ${modelLabel} ${l.year}`,
-            "image": l.images?.map((img: any) => img.url) || [],
-            "description": l.description || '',
-            "brand": {
-                "@type": "Brand",
-                "name": brandLabel
-            },
-            "offers": {
-                "@type": "Offer",
-                "url": `https://www.cayn.ma/${locale}/cars/${l.id || l._id}`,
-                "priceCurrency": "MAD",
-                "price": l.price,
-                "itemCondition": l.condition === 'new' ? "https://schema.org/NewCondition" : "https://schema.org/UsedCondition",
-                "availability": "https://schema.org/InStock",
-                "seller": {
-                    "@type": l.sellerType === 'agency' ? "Organization" : "Person",
-                    "name": l.agencyName || "Cayn.ma User"
-                }
-            }
-        };
-
-        return (
-            <>
-                <JsonLd data={productJsonLd} />
-                <ListingDetail id={idOrFirstSlug} locale={locale} initialData={l} />
-            </>
-        );
+        return <ListingDetail id={idOrFirstSlug} locale={locale} initialData={l} />;
     }
 
     // 2. Safely redirect legacy slugs to official clean routes

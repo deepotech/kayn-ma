@@ -1,56 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Favorite from '@/models/Favorite';
-import { auth } from '@/lib/firebase-admin';
-
-async function verifyAuth(request: NextRequest): Promise<string | null> {
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) return null;
-
-    const token = authHeader.split('Bearer ')[1];
-    try {
-        const decodedToken = await auth.verifyIdToken(token);
-        return decodedToken.uid;
-    } catch {
-        return null;
-    }
-}
+import prisma from '@/lib/db';
+import { verifyAuth } from '@/lib/auth';
 
 // POST /api/favorites/sync - Sync localStorage favorites to DB
 export async function POST(request: NextRequest) {
     try {
-        const userId = await verifyAuth(request);
-        if (!userId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        const userId = authUser.uid;
 
         const { listingIds } = await request.json();
         if (!Array.isArray(listingIds)) {
             return NextResponse.json({ error: 'listingIds must be an array' }, { status: 400 });
         }
 
-        await dbConnect();
+        const validListingIds = listingIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+        );
 
-        // Bulk upsert all favorites
-        const operations = listingIds.map(listingId => ({
-            updateOne: {
-                filter: { userId, listingId },
-                update: { userId, listingId },
-                upsert: true
-            }
-        }));
-
-        if (operations.length > 0) {
-            await Favorite.bulkWrite(operations);
+        if (validListingIds.length > 0) {
+            await prisma.favorite.createMany({
+                data: validListingIds.map(listingId => ({
+                    userId,
+                    listingId: listingId.trim()
+                })),
+                skipDuplicates: true
+            });
         }
 
         // Fetch all favorites after sync
-        const favorites = await Favorite.find({ userId }).lean();
+        const favorites = await prisma.favorite.findMany({
+            where: { userId },
+            select: { listingId: true }
+        });
 
         return NextResponse.json({
             success: true,
-            synced: listingIds.length,
-            data: favorites.map(f => f.listingId.toString())
+            synced: validListingIds.length,
+            data: favorites.map(f => f.listingId)
         });
     } catch (error) {
         console.error('Error syncing favorites:', error);

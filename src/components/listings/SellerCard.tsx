@@ -17,7 +17,7 @@ export default function SellerCard({
     sellerName = 'Vendeur',
     sellerType = 'individual',
     memberSince,
-    isVerified = true,
+    isVerified = false,
     sellerId
 }: SellerCardProps) {
     const t = useTranslations('ListingPage');

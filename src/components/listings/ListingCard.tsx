@@ -13,6 +13,7 @@ import { useState } from 'react';
 interface ListingCardProps {
     listing: IListingBase;
     showCTA?: boolean;
+    priority?: boolean;
 }
 
 import { normalizeListing } from '@/lib/listings/normalizeListing';
@@ -20,6 +21,7 @@ import { normalizeListing } from '@/lib/listings/normalizeListing';
 export default function ListingCard({
     listing: rawListing,
     showCTA = true,
+    priority = false,
 }: ListingCardProps) {
     // Normalize data immediately
     const listing = normalizeListing(rawListing as any) || rawListing as any;
@@ -35,34 +37,25 @@ export default function ListingCard({
 
     const listingId = listing._id || '';
     const isListingFavorite = isFavorite(listingId);
-    const isRtl = locale === 'ar';
 
-    const phoneNumber = listing.phone || "0612345678";
+    const phoneNumber = listing.phone ? listing.phone.trim() : null;
+    const whatsappContactNumber = listing.whatsapp ? listing.whatsapp.trim() : null;
     const brandNameStr = listing.brandLabel || (typeof listing.brand === 'object' ? listing.brand?.label : listing.brand) || '';
     const modelNameStr = listing.carModelLabel || (typeof listing.carModel === 'object' ? listing.carModel?.label : listing.carModel) || '';
 
-    const whatsappUrl = `https://wa.me/212${phoneNumber.substring(1)}?text=${encodeURIComponent(
+    const whatsappUrl = whatsappContactNumber ? `https://wa.me/212${whatsappContactNumber.replace(/^(\+212|212|0)/, '')}?text=${encodeURIComponent(
         locale === 'ar'
             ? `مرحبا، أنا مهتم بـ: ${brandNameStr} ${modelNameStr} ${listing.year}`
             : `Bonjour, je suis intéressé par: ${brandNameStr} ${modelNameStr} ${listing.year}`
-    )}`;
-    const telUrl = `tel:${phoneNumber}`;
+    )}` : null;
+    const telUrl = phoneNumber ? `tel:${phoneNumber}` : null;
 
     // Purpose determination
     const purpose = listing.purpose || (listing.adType === 'rental' ? 'rent' : 'sale');
     const sellerType = listing.sellerType || 'individual';
     const SellerIcon = sellerType === 'agency' ? Building2 : User;
     const timeAgo = listing.createdAt ? getRelativeTime(listing.createdAt, locale) : '';
-
-    const getHashedViews = (id: string): number => {
-        let hash = 0;
-        for (let i = 0; i < id.length; i++) {
-            hash = ((hash << 5) - hash) + id.charCodeAt(i);
-            hash |= 0;
-        }
-        return Math.abs(hash % 180) + 20;
-    };
-    const views = (listing as any).views ?? getHashedViews(listingId);
+    const views: number | undefined = typeof (listing as any).views === 'number' ? (listing as any).views : undefined;
 
     const handleFavoriteClick = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -90,6 +83,7 @@ export default function ListingCard({
                         fill
                         className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
                         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                        priority={priority}
                         placeholder="blur"
                         blurDataURL="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
                         onError={() => setImageSrc('/images/placeholder-car.jpg')}
@@ -174,47 +168,53 @@ export default function ListingCard({
                     {/* Meta Info */}
                     <div className="flex items-center justify-between text-[10px] text-gray-400 mb-3">
                         <span>{timeAgo}</span>
-                        <div className="flex items-center gap-1">
-                            <Eye className="h-3 w-3" />
-                            <span>{formatViews(views, locale)} {tCard('views')}</span>
-                        </div>
+                        {typeof views === 'number' && (
+                            <div className="flex items-center gap-1">
+                                <Eye className="h-3 w-3" />
+                                <span>{formatViews(views, locale)} {tCard('views')}</span>
+                            </div>
+                        )}
                     </div>
 
-                    {/* Action Buttons */}
-                    {showCTA && (
-                        <div className="grid grid-cols-2 gap-2">
-                            <a
-                                href={telUrl}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    fetch(`/api/listings/${listingId}/contact`, {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ type: 'call' })
-                                    });
-                                }}
-                                className="flex items-center justify-center gap-1.5 py-2 bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-700 transition"
-                            >
-                                <Phone className="h-3.5 w-3.5" />
-                                {t('call')}
-                            </a>
-                            <a
-                                href={whatsappUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    fetch(`/api/listings/${listingId}/contact`, {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ type: 'whatsapp' })
-                                    });
-                                }}
-                                className="flex items-center justify-center gap-1.5 py-2 bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 text-xs font-bold rounded-lg hover:bg-green-100 transition"
-                            >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                                {t('whatsapp')}
-                            </a>
+                    {/* Action Buttons: Only show permitted/available contact options */}
+                    {showCTA && (telUrl || whatsappUrl) && (
+                        <div className={`grid ${telUrl && whatsappUrl ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                            {telUrl && (
+                                <a
+                                    href={telUrl}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        fetch(`/api/listings/${listingId}/contact`, {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ type: 'call' })
+                                        });
+                                    }}
+                                    className="flex items-center justify-center gap-1.5 py-2 bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-700 transition"
+                                >
+                                    <Phone className="h-3.5 w-3.5" />
+                                    {t('call')}
+                                </a>
+                            )}
+                            {whatsappUrl && (
+                                <a
+                                    href={whatsappUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        fetch(`/api/listings/${listingId}/contact`, {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ type: 'whatsapp' })
+                                        });
+                                    }}
+                                    className="flex items-center justify-center gap-1.5 py-2 bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 text-xs font-bold rounded-lg hover:bg-green-100 transition"
+                                >
+                                    <MessageCircle className="h-3.5 w-3.5" />
+                                    {t('whatsapp')}
+                                </a>
+                            )}
                         </div>
                     )}
                 </div>

@@ -1,5 +1,4 @@
-import dbConnect from '@/lib/db';
-import RentAgency from '@/models/RentAgency';
+import prisma from '@/lib/db';
 import AgencyForm from '@/components/admin/AgencyForm';
 import { notFound } from 'next/navigation';
 
@@ -7,10 +6,30 @@ import { requireAdminAccess } from '@/lib/admin-access';
 
 async function getAgency(id: string) {
     await requireAdminAccess();
-    await dbConnect();
-    // Validate ID format? Mongoose findById throws if invalid hex?
     try {
-        return await RentAgency.findById(id).lean();
+        const agency = await prisma.business.findUnique({
+            where: { id },
+            include: { city: true }
+        });
+        if (!agency) return null;
+
+        return {
+            _id: agency.id,
+            id: agency.id,
+            name: agency.name,
+            slug: agency.slug,
+            city: agency.city?.name || '',
+            address: agency.address,
+            phone: agency.phone,
+            website: agency.website,
+            status: agency.status,
+            location: {
+                lat: agency.lat || 0,
+                lng: agency.lng || 0
+            },
+            photos: agency.photos || [],
+            source: agency.source
+        };
     } catch {
         return null;
     }

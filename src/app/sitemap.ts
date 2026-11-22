@@ -1,6 +1,7 @@
 import { MetadataRoute } from 'next';
-import { getAgencies } from '@/lib/agencies';
+import prisma from '@/lib/db';
 import { getAllIntents } from '@/lib/rent-agencies/seo-intents';
+import { VALID_BUDGET_RANGES, parseBudgetRange } from '@/lib/seo/budget-seo';
 
 import {
     BASE_URL,
@@ -9,10 +10,11 @@ import {
     getTotalListingsCount,
     getListingBatch,
     getSeoLandingUrls,
+    getModelLandingUrls,
+    getBrandCityLandingUrls,
 } from '@/lib/sitemap-utils';
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+export const revalidate = 3600; // Cache for 1 hour; background revalidation for search crawlers
 
 // Simplified single sitemap function (no generateSitemaps) for better stability
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -38,20 +40,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             priority: 0.9,
         });
 
+        // Direct Listings (Peer-to-Peer)
+        sitemapEntries.push({
+            url: `${BASE_URL}/${locale}/cars/direct`,
+            lastModified: new Date(),
+            changeFrequency: 'daily',
+            priority: 0.85,
+        });
+
         // Agencies Index
         sitemapEntries.push({
             url: `${BASE_URL}/${locale}/rent-agencies`,
             lastModified: new Date(),
             changeFrequency: 'weekly',
             priority: 0.8,
-        });
-
-        // Post Ad
-        sitemapEntries.push({
-            url: `${BASE_URL}/${locale}/post`,
-            lastModified: new Date(),
-            changeFrequency: 'monthly',
-            priority: 0.6,
         });
 
         // Legal & Info pages
@@ -68,69 +70,81 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     // 2. Agencies & Intent Pages
     try {
-    const { getSupportedCities } = await import('@/lib/rent-agencies/getAgenciesByCity');
-    const supportedCities = getSupportedCities();
+        const { getSupportedCities } = await import('@/lib/rent-agencies/getAgenciesByCity');
+        const supportedCities = getSupportedCities();
 
-    const allAgencies: any[] = [];
-    for (const city of supportedCities) {
-        const { agencies } = await getAgencies({ city, limit: 10000 });
-        allAgencies.push(...agencies);
-    }
-
-    const intents = getAllIntents();
-    // Use getSupportedCities() as single source of truth
-    const allCities = supportedCities;
-
-    // City Pages & Intent Pages
-    allCities.forEach(city => {
-        if (!city) return;
-
-        LOCALES.forEach(locale => {
-            // Agency City Page
-            sitemapEntries.push({
-                url: `${BASE_URL}/${locale}/rent-agencies/${city}`,
-                lastModified: new Date(),
-                changeFrequency: 'daily',
-                priority: 0.85,
-            });
-
-            // Intent Pages
-            intents.forEach(intent => {
-                sitemapEntries.push({
-                    url: `${BASE_URL}/${locale}/rent-agencies/${city}/${intent.slug}`,
-                    lastModified: new Date(),
-                    changeFrequency: 'weekly',
-                    priority: 0.8,
-                });
-            });
-        });
-    });
-
-    // Agency Detail Pages & Fleet Vehicles
-    allAgencies.forEach(agency => {
-        LOCALES.forEach(locale => {
-            sitemapEntries.push({
-                url: `${BASE_URL}/${locale}/rent-agencies/${agency.citySlug}/${agency.slug}`,
-                lastModified: new Date(),
-                changeFrequency: 'weekly',
-                priority: 0.7,
-            });
-
-            // Active vehicles for this agency
-            if (agency.vehicles && agency.vehicles.length > 0) {
-                agency.vehicles.forEach((vehicle: any) => {
-                    if (vehicle.status !== 'HIDDEN' && vehicle.slug) {
-                        sitemapEntries.push({
-                            url: `${BASE_URL}/${locale}/rent-agencies/${agency.citySlug}/${agency.slug}/${vehicle.slug}`,
-                            lastModified: vehicle.updatedAt ? new Date(vehicle.updatedAt) : new Date(),
-                            changeFrequency: 'daily',
-                            priority: 0.75,
-                        });
-                    }
-                });
+        // Single optimized query for all active agencies across supported cities with their fleet vehicles
+        const businesses = await prisma.business.findMany({
+            where: {
+                city: { slug: { in: supportedCities } }
+            },
+            select: {
+                slug: true,
+                city: { select: { slug: true } },
+                vehicles: {
+                    where: { status: { not: 'HIDDEN' } },
+                    select: { slug: true, updatedAt: true, status: true }
+                }
             }
         });
-    });
+
+        const intents = getAllIntents();
+        // Use getSupportedCities() as single source of truth
+        const allCities = supportedCities;
+
+        // City Pages & Intent Pages
+        allCities.forEach(city => {
+            if (!city) return;
+
+            LOCALES.forEach(locale => {
+                // Agency City Page
+                sitemapEntries.push({
+                    url: `${BASE_URL}/${locale}/rent-agencies/${city}`,
+                    lastModified: new Date(),
+                    changeFrequency: 'daily',
+                    priority: 0.85,
+                });
+
+                // Intent Pages
+                intents.forEach(intent => {
+                    sitemapEntries.push({
+                        url: `${BASE_URL}/${locale}/rent-agencies/${city}/${intent.slug}`,
+                        lastModified: new Date(),
+                        changeFrequency: 'weekly',
+                        priority: 0.8,
+                    });
+                });
+            });
+        });
+
+        // Agency Detail Pages & Fleet Vehicles
+        businesses.forEach(agency => {
+            const citySlug = agency.city?.slug;
+            if (!citySlug || !agency.slug) return;
+
+            LOCALES.forEach(locale => {
+                sitemapEntries.push({
+                    url: `${BASE_URL}/${locale}/rent-agencies/${citySlug}/${agency.slug}`,
+                    lastModified: new Date(),
+                    changeFrequency: 'weekly',
+                    priority: 0.7,
+                });
+
+                // Active vehicles for this agency
+                if (agency.vehicles && agency.vehicles.length > 0) {
+                    agency.vehicles.forEach((vehicle: any) => {
+                        if (vehicle.status !== 'HIDDEN' && vehicle.slug) {
+                            sitemapEntries.push({
+                                url: `${BASE_URL}/${locale}/rent-agencies/${citySlug}/${agency.slug}/${vehicle.slug}`,
+                                lastModified: vehicle.updatedAt ? new Date(vehicle.updatedAt) : new Date(),
+                                changeFrequency: 'daily',
+                                priority: 0.75,
+                            });
+                        }
+                    });
+                }
+            });
+        });
     } catch (e) {
         console.warn('Sitemap: skipping agency pages (DB unavailable):', e);
     }
@@ -141,6 +155,50 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         seoLandingUrls.forEach(url => { sitemapEntries.push(url as any); });
     } catch (e) {
         console.warn('Sitemap: skipping SEO landing pages (DB unavailable):', e);
+    }
+
+    // 3c. Model Landing Pages (Phase 2A — only qualifying inventory)
+    try {
+        const modelLandingUrls = await getModelLandingUrls();
+        modelLandingUrls.forEach(url => { sitemapEntries.push(url as any); });
+    } catch (e) {
+        console.warn('Sitemap: skipping model landing pages (DB unavailable):', e);
+    }
+
+    // 3d. Brand-City Landing Pages (Phase 3C.2 — only qualifying inventory >= 3)
+    try {
+        const brandCityLandingUrls = await getBrandCityLandingUrls();
+        brandCityLandingUrls.forEach(url => { sitemapEntries.push(url as any); });
+    } catch (e) {
+        console.warn('Sitemap: skipping brand-city landing pages (DB unavailable):', e);
+    }
+
+    // 3b. Budget Landing Pages (Only valid ranges with active approved inventory)
+    try {
+        for (const range of VALID_BUDGET_RANGES) {
+            const priceFilter = parseBudgetRange(range);
+            if (priceFilter) {
+                const count = await prisma.listing.count({
+                    where: {
+                        price: priceFilter,
+                        status: 'approved',
+                        visibility: 'public'
+                    }
+                });
+                if (count > 0) {
+                    LOCALES.forEach(locale => {
+                        sitemapEntries.push({
+                            url: `${BASE_URL}/${locale}/cars/budget/${range}`,
+                            lastModified: new Date(),
+                            changeFrequency: 'daily',
+                            priority: 0.75,
+                        });
+                    });
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('Sitemap: skipping budget pages (DB unavailable):', e);
     }
 
     // 4. Listings

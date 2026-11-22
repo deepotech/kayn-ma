@@ -45,7 +45,7 @@ export default async function SimilarListings({ currentListing, locale }: Simila
                     {t('similarListings')}
                 </h2>
                 <Link
-                    href={`/cars/${brandSlug || 'sedan'}`} // Fallback to safe slug
+                    href={brandSlug ? `/cars/brand/${brandSlug}` : '/cars'}
                     className="text-blue-600 dark:text-blue-500 hover:underline text-sm font-medium"
                 >
                     {t('viewMore')}

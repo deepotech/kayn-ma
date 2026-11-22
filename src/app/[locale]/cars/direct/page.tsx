@@ -1,22 +1,30 @@
 import { getTranslations } from 'next-intl/server';
-import dbConnect from '@/lib/db';
-import Listing from '@/models/Listing';
+import prisma from '@/lib/db';
 import ListingCard from '@/components/listings/ListingCard';
 import SeoHeader from '@/components/seo/SeoHeader';
 import InternalLinks from '@/components/seo/InternalLinks';
 
 // Fetch Listings from Individuals only
 async function getDirectListings() {
-    await dbConnect();
-    const listings = await Listing.find({
-        sellerType: { $ne: 'agency' }, // Not agency
-        status: 'approved'
-    })
-        .sort({ createdAt: -1 })
-        .limit(30)
-        .lean();
+    const listings = await prisma.listing.findMany({
+        where: {
+            sellerType: { not: 'agency' },
+            status: 'approved',
+            visibility: 'public'
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+        include: { city: true }
+    });
 
-    return JSON.parse(JSON.stringify(listings));
+    return listings.map((l) => ({
+        ...l,
+        _id: l.id,
+        id: l.id,
+        brand: { label: l.brandLabel, slug: l.brandSlug },
+        carModel: { label: l.carModelLabel, slug: l.carModelSlug },
+        city: { label: l.city?.name || '', slug: l.city?.slug || '' }
+    }));
 }
 
 export async function generateMetadata({ params: { locale } }: any) {
@@ -24,7 +32,33 @@ export async function generateMetadata({ params: { locale } }: any) {
         ? 'سيارات للبيع من المالك مباشرة - بدون وسطاء | Cayn.ma'
         : 'Voitures à vendre particulier à particulier - Sans intermédiaire | Cayn.ma';
 
-    return { title };
+    const description = locale === 'ar'
+        ? 'تصفح سيارات للبيع من المالك مباشرة في المغرب. وفر فلوس السمسار وتواصل نيشان مع مول الطوموبيل. همزات وعروض حصرية.'
+        : 'Parcourez les voitures à vendre directement par les propriétaires au Maroc. Économisez les frais d\'intermédiaire et contactez directement le vendeur.';
+
+    const canonicalUrl = `https://www.cayn.ma/${locale}/cars/direct`;
+
+    return {
+        title: {
+            absolute: title,
+        },
+        description: description.substring(0, 160),
+        alternates: {
+            canonical: canonicalUrl,
+            languages: {
+                'ar-MA': 'https://www.cayn.ma/ar/cars/direct',
+                'fr-MA': 'https://www.cayn.ma/fr/cars/direct',
+                'x-default': 'https://www.cayn.ma/ar/cars/direct',
+            },
+        },
+        openGraph: {
+            title,
+            description,
+            url: canonicalUrl,
+            type: 'website',
+            locale: locale === 'ar' ? 'ar_MA' : 'fr_MA',
+        },
+    };
 }
 
 export default async function DirectPage({ params: { locale } }: any) {

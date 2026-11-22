@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/db';
-import { getCurrentUserId, getClientIp } from '@/lib/auth';
+import { getCurrentUserId, getClientIp, requireAdmin } from '@/lib/auth';
 
 const reportSchema = z.object({
     listingId: z.string().min(1, 'Listing ID is required'),
@@ -104,6 +104,11 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+    const authResult = await requireAdmin(request);
+    if ('error' in authResult) {
+        return NextResponse.json({ success: false, error: authResult.error }, { status: authResult.status });
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const status = searchParams.get('status');

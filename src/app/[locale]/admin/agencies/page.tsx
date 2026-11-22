@@ -1,5 +1,4 @@
-import dbConnect from '@/lib/db';
-import RentAgency from '@/models/RentAgency';
+import prisma from '@/lib/db';
 import { getTranslations } from 'next-intl/server';
 import { Building2, Plus, Search } from 'lucide-react';
 import AgenciesTable from '@/components/admin/AgenciesTable';
@@ -9,26 +8,49 @@ import { requireAdminAccess } from '@/lib/admin-access';
 
 async function getAgencies(status: string, query: string) {
     await requireAdminAccess(); // Ensure admin
-    await dbConnect();
 
-    const filter: any = {};
+    const where: any = {};
 
     // Status Filter
     if (status && status !== 'all') {
-        filter.status = status;
+        where.status = status;
     }
 
     // Search Filter
-    if (query) {
-        filter.$or = [
-            { name: { $regex: query, $options: 'i' } },
-            { city: { $regex: query, $options: 'i' } },
-            { slug: { $regex: query, $options: 'i' } }
+    if (query && query.trim()) {
+        const q = query.trim();
+        where.OR = [
+            { name: { contains: q, mode: 'insensitive' } },
+            { slug: { contains: q, mode: 'insensitive' } },
+            { address: { contains: q, mode: 'insensitive' } },
+            { city: { name: { contains: q, mode: 'insensitive' } } }
         ];
     }
 
     // Recent first
-    return RentAgency.find(filter).sort({ createdAt: -1 }).lean();
+    const businesses = await prisma.business.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        include: { city: true, categories: { include: { category: true } } }
+    });
+
+    return businesses.map((b) => ({
+        _id: b.id,
+        id: b.id,
+        name: b.name,
+        slug: b.slug,
+        city: b.city?.name || '',
+        address: b.address,
+        phone: b.phone,
+        website: b.website,
+        categories: b.categories?.map((c) => c.category?.name).filter(Boolean) || [],
+        rating: b.rating,
+        reviewsCount: b.reviewsCount,
+        photos: b.photos || [],
+        status: b.status as any,
+        claimed: b.claimed,
+        createdAt: b.createdAt.toISOString()
+    }));
 }
 
 export default async function AdminAgenciesPage({

@@ -1,6 +1,7 @@
 'use client';
 
 import { useLocale } from 'next-intl';
+import Link from 'next/link';
 
 interface SeoHeaderProps {
     title: string;
@@ -17,23 +18,32 @@ export default function SeoHeader({ title, description, breadcrumbs }: SeoHeader
                 {/* Breadcrumbs */}
                 {breadcrumbs && (
                     <nav className="flex items-center text-sm text-gray-500 mb-4 overflow-x-auto whitespace-nowrap">
-                        {breadcrumbs.map((crumb, index) => (
-                            <div key={crumb.href} className="flex items-center">
-                                {index > 0 && <span className="mx-2 text-gray-300">/</span>}
-                                {index === breadcrumbs.length - 1 ? (
-                                    <span className="font-medium text-gray-900 dark:text-gray-200">
-                                        {crumb.label}
-                                    </span>
-                                ) : (
-                                    <a
-                                        href={crumb.href}
-                                        className="hover:text-blue-600 transition-colors"
-                                    >
-                                        {crumb.label}
-                                    </a>
-                                )}
-                            </div>
-                        ))}
+                        {breadcrumbs.map((crumb, index) => {
+                            const isInternal = crumb.href.startsWith('/') && !crumb.href.startsWith('//');
+                            const href = isInternal
+                                ? (crumb.href.startsWith(`/${locale}`)
+                                    ? crumb.href
+                                    : `/${locale}${crumb.href === '/' ? '' : (crumb.href.startsWith('/') ? crumb.href : `/${crumb.href}`)}`)
+                                : crumb.href;
+
+                            return (
+                                <div key={crumb.href} className="flex items-center">
+                                    {index > 0 && <span className="mx-2 text-gray-300">/</span>}
+                                    {index === breadcrumbs.length - 1 ? (
+                                        <span className="font-medium text-gray-900 dark:text-gray-200">
+                                            {crumb.label}
+                                        </span>
+                                    ) : (
+                                        <Link
+                                            href={href}
+                                            className="hover:text-blue-600 transition-colors"
+                                        >
+                                            {crumb.label}
+                                        </Link>
+                                    )}
+                                </div>
+                            );
+                        })}
                     </nav>
                 )}
 

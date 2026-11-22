@@ -1,5 +1,5 @@
 import { BRANDS, BODY_TYPES } from '@/constants/data';
-import { CITIES } from '@/constants/cities';
+import { CITIES, findCityBySlug } from '@/constants/cities';
 import { carCatalog } from '@/constants/car-brands-models';
 // import { getBrandName, getModelName } from '@/constants/car-brands-models';
 
@@ -53,9 +53,9 @@ export function parseSeoSlugs(slugs: string[]): SeoFilters {
             found = true;
         }
 
-        // 2. Check City
+        // 2. Check City (handles ASCII 'sale' and legacy 'salé')
         if (!found) {
-            const city = CITIES.find(c => c.slug === lowerSlug);
+            const city = findCityBySlug(lowerSlug) || CITIES.find(c => c.slug === lowerSlug);
             if (city) {
                 if (usedCategories.has('city')) {
                     filters.isValid = false;
@@ -157,4 +157,18 @@ export function getSeoDescription(filters: SeoFilters, locale: string): string {
         return `أفضل عروض ${title}. تصفح آلاف الإعلانات الحقيقية مع الصور والأسعار. تواصل مباشرة مع البائعين في المغرب.`;
     }
     return `Meilleures offres de ${title}. Parcourez des milliers d'annonces réelles avec photos et prix. Contactez directement les vendeurs au Maroc.`;
+}
+
+/**
+ * Generates canonical hreflang alternate language links for Morocco (ar-MA, fr-MA, x-default).
+ * Ensures consistency across all indexed landing pages.
+ */
+export function getAlternateLanguages(pathWithoutLocale: string): Record<string, string> {
+    const cleanPath = pathWithoutLocale.startsWith('/') ? pathWithoutLocale : `/${pathWithoutLocale}`;
+    const normalizedPath = cleanPath === '/' ? '' : cleanPath;
+    return {
+        'ar-MA': `https://www.cayn.ma/ar${normalizedPath}`,
+        'fr-MA': `https://www.cayn.ma/fr${normalizedPath}`,
+        'x-default': `https://www.cayn.ma/ar${normalizedPath}`,
+    };
 }

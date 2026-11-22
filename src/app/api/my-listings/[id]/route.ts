@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { revalidatePath } from 'next/cache';
+import { verifyAuth } from '@/lib/auth';
+import { MAX_IMAGES_PER_LISTING, isValidImageObject } from '@/lib/listings/image-validation';
+import { checkImportedLock } from '@/lib/import/feature-guard';
 
 const revalidateListingPaths = (id: string) => {
     ['ar', 'fr'].forEach(locale => {
@@ -13,11 +16,26 @@ const revalidateListingPaths = (id: string) => {
 
 export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
     try {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
         const { id } = params;
         if (!id) return NextResponse.json({ error: 'Listing ID is required' }, { status: 400 });
 
         const listing = await prisma.listing.findUnique({ where: { id }, include: { city: true } });
         if (!listing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+
+        const isOwner = listing.userId === authUser.uid || listing.userId === authUser.dbUserId;
+        const isAdmin = authUser.role === 'admin';
+
+        if (!isOwner && !isAdmin) {
+            return NextResponse.json({ error: 'Forbidden: Access denied' }, { status: 403 });
+        }
 
         return NextResponse.json(listing);
     } catch (error) {
@@ -53,29 +71,85 @@ function normalizeField(val: any): { label: string; slug: string } {
 
 export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
     try {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
         const { id } = params;
-        const body = await request.json();
         if (!id) return NextResponse.json({ error: 'Listing ID is required' }, { status: 400 });
 
         const existingListing = await prisma.listing.findUnique({ where: { id } });
         if (!existingListing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
 
-        if (body.userId && existingListing.userId !== body.userId) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        const isOwner = existingListing.userId === authUser.uid || existingListing.userId === authUser.dbUserId;
+        const isAdmin = authUser.role === 'admin';
+
+        if (!isOwner && !isAdmin) {
+            return NextResponse.json({ error: 'Forbidden: You are not authorized to modify this listing' }, { status: 403 });
         }
 
-        const { userId, ...rest } = body;
-        const updateData: any = {};
+        const body = await request.json();
+        // Discard any attempt to overwrite ownership or immutable fields
+        const rest = { ...body };
+        delete rest.userId;
+        delete rest.id;
+        delete rest.createdAt;
+        const updateData: Record<string, unknown> = {};
 
         if (rest.title !== undefined) updateData.title = rest.title;
-        if (rest.price !== undefined) updateData.price = Number(rest.price);
+        if (rest.price !== undefined) {
+            const numPrice = Number(rest.price);
+            if (!isNaN(numPrice) && numPrice >= 0) {
+                updateData.price = numPrice;
+            }
+        }
         if (rest.description !== undefined) updateData.description = rest.description;
-        if (rest.year !== undefined) updateData.year = Number(rest.year);
-        if (rest.mileage !== undefined) updateData.mileage = Number(rest.mileage);
-        if (rest.phone !== undefined) updateData.phone = rest.phone;
+        if (rest.year !== undefined) {
+            const numYear = Number(rest.year);
+            if (!isNaN(numYear)) updateData.year = numYear;
+        }
+        if (rest.mileage !== undefined) {
+            if (rest.mileage === null || rest.mileage === '') {
+                updateData.mileage = 0;
+            } else {
+                const numMileage = Number(rest.mileage);
+                if (!Number.isFinite(numMileage) || numMileage < 0 || numMileage > 2000000) {
+                    return NextResponse.json({ error: 'Mileage must be a valid number between 0 and 2,000,000 km' }, { status: 400 });
+                }
+                updateData.mileage = Math.round(numMileage);
+            }
+        }
+        if (rest.phone !== undefined) {
+            const rawPhone = (rest.phone || '').toString().trim();
+            if (rawPhone) {
+                const cleanPhone = rawPhone.replace(/[\s\-\+\(\)]/g, '');
+                const phoneRegex = /^0[567]\d{8}$/;
+                if (!phoneRegex.test(cleanPhone)) {
+                    return NextResponse.json({ error: 'Invalid phone number format' }, { status: 400 });
+                }
+                updateData.phone = cleanPhone;
+            } else {
+                updateData.phone = '';
+            }
+        }
         if (rest.fuelType !== undefined || rest.fuel !== undefined) updateData.fuelType = rest.fuelType || rest.fuel;
         if (rest.transmission !== undefined) updateData.transmission = rest.transmission;
-        if (rest.images !== undefined) updateData.images = rest.images;
+        if (rest.images !== undefined) {
+            if (!Array.isArray(rest.images)) {
+                return NextResponse.json({ error: 'Images must be an array' }, { status: 400 });
+            }
+            if (rest.images.length > MAX_IMAGES_PER_LISTING) {
+                return NextResponse.json({ error: `Maximum ${MAX_IMAGES_PER_LISTING} images allowed` }, { status: 400 });
+            }
+            if (!rest.images.every(isValidImageObject)) {
+                return NextResponse.json({ error: 'Invalid image format or non-permitted storage domain' }, { status: 400 });
+            }
+            updateData.images = rest.images;
+        }
 
         if (rest.city) {
             const cityObj = normalizeField(rest.city);
@@ -123,16 +197,33 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
 export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
     try {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
         const { id } = params;
-        const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId');
         if (!id) return NextResponse.json({ error: 'Listing ID is required' }, { status: 400 });
 
         const existingListing = await prisma.listing.findUnique({ where: { id } });
         if (!existingListing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
 
-        if (userId && existingListing.userId !== userId) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        const isOwner = existingListing.userId === authUser.uid || existingListing.userId === authUser.dbUserId;
+        const isAdmin = authUser.role === 'admin';
+
+        if (!isOwner && !isAdmin) {
+            return NextResponse.json({ error: 'Forbidden: You are not authorized to delete this listing' }, { status: 403 });
+        }
+
+        const importLock = await checkImportedLock(id);
+        if (importLock.locked) {
+            return NextResponse.json({
+                error: importLock.error || 'This listing was created through the vehicle import workflow and cannot be deleted directly outside the consent workflow.',
+                code: 'IMPORTED_LISTING_LOCKED'
+            }, { status: 400 });
         }
 
         await prisma.listing.delete({ where: { id } });

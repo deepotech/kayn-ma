@@ -14,7 +14,7 @@ export interface City {
 export const CITIES: City[] = [
     { slug: 'casablanca', name: { ar: 'الدار البيضاء', fr: 'Casablanca' } },
     { slug: 'rabat', name: { ar: 'الرباط', fr: 'Rabat' } },
-    { slug: 'salé', name: { ar: 'سلا', fr: 'Salé' } },
+    { slug: 'sale', name: { ar: 'سلا', fr: 'Salé' } },
     { slug: 'marrakech', name: { ar: 'مراكش', fr: 'Marrakech' } },
     { slug: 'tanger', name: { ar: 'طنجة', fr: 'Tanger' } },
     { slug: 'agadir', name: { ar: 'أكادير', fr: 'Agadir' } },
@@ -67,11 +67,73 @@ export function getCityName(city: City, locale: string): string {
 }
 
 /**
- * Find city by slug
+ * Known accented and legacy city slug aliases mapped to their canonical ASCII slug.
+ */
+export const CITY_SLUG_ALIASES: Record<string, string> = {
+    'salé': 'sale',
+    'fès': 'fes',
+    'tétouan': 'tetouan',
+    'kénitra': 'kenitra',
+    'béni-mellal': 'beni-mellal',
+    'meknès': 'meknes',
+    'témara': 'temara',
+    'khémisset': 'khemisset',
+    'khénifra': 'khanifra',
+    'al-hoceïma': 'al-hoceima',
+    'laâyoune': 'laayoune',
+};
+
+/**
+ * Returns the canonical ASCII slug if the provided slug is a confirmed alias or accented variant.
+ * Returns null if the slug is already canonical or not recognized in the city catalog.
+ */
+export function getCanonicalCitySlug(slug: string | null | undefined): string | null {
+    if (!slug || typeof slug !== 'string') return null;
+    let clean = slug.toLowerCase().trim();
+    try {
+        clean = decodeURIComponent(clean);
+    } catch {}
+
+    // 1. Direct alias dictionary lookup
+    if (CITY_SLUG_ALIASES[clean]) {
+        return CITY_SLUG_ALIASES[clean];
+    }
+
+    // 2. Diacritic-stripped normalization (e.g. fès -> fes, béni-mellal -> beni-mellal)
+    const stripped = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (stripped !== clean && CITIES.some(c => c.slug === stripped)) {
+        return stripped;
+    }
+
+    return null;
+}
+
+/**
+ * Find city by slug (supports ASCII and legacy accented forms)
  */
 export function findCityBySlug(slug: string | null | undefined): City | undefined {
     if (!slug || typeof slug !== 'string') return undefined;
-    return CITIES.find(c => c.slug === slug.toLowerCase());
+    let clean = slug.toLowerCase().trim();
+    try {
+        clean = decodeURIComponent(clean);
+    } catch {}
+    const canonical = getCanonicalCitySlug(clean);
+    const targetSlug = canonical || clean;
+    return CITIES.find(c => c.slug === targetSlug);
+}
+
+/**
+ * Filters a list of cities to only those that have qualifying/active inventory.
+ * Used for qualifying internal links (e.g. homepage, footer).
+ */
+export function filterEligibleCities(
+    cities: City[],
+    activeCitySlugs: Set<string> | string[]
+): City[] {
+    const slugSet = activeCitySlugs instanceof Set
+        ? activeCitySlugs
+        : new Set(activeCitySlugs.map(s => s.toLowerCase()));
+    return cities.filter(city => slugSet.has(city.slug.toLowerCase()));
 }
 
 /**

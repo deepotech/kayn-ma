@@ -1,55 +1,92 @@
 import { notFound } from 'next/navigation';
+import { cache } from 'react';
+import { Metadata } from 'next';
 import prisma from '@/lib/db';
 import ListingCard from '@/components/listings/ListingCard';
 import SeoHeader from '@/components/seo/SeoHeader';
 import InternalLinks from '@/components/seo/InternalLinks';
+import {
+    VALID_BUDGET_RANGES,
+    isValidBudgetRange,
+    parseBudgetRange,
+    getBudgetTitle,
+    getBudgetDescription,
+    getBudgetCanonicalUrl,
+    getBudgetHreflang
+} from '@/lib/seo/budget-seo';
 
-// Define allowed ranges
-const VALID_RANGES = ['under-50000', '50000-100000', '100000-200000', 'over-200000'];
+export const VALID_RANGES = VALID_BUDGET_RANGES;
+export const parseRange = parseBudgetRange;
+export { getBudgetTitle, getBudgetDescription };
 
-// Parse range string to mongo query
-function parseRange(range: string) {
-    if (range === 'under-50000') return { lt: 50000 };
-    if (range === '50000-100000') return { gte: 50000, lte: 100000 };
-    if (range === '100000-200000') return { gte: 100000, lte: 200000 };
-    if (range === 'over-200000') return { gt: 200000 };
-    return null;
-}
+export const getBudgetListings = cache(async (range: string) => {
+    const priceQuery = parseBudgetRange(range);
+    if (!priceQuery) return [];
+    try {
+        const listings = await prisma.listing.findMany({
+            where: {
+                price: priceQuery,
+                status: 'approved',
+                visibility: 'public'
+            },
+            orderBy: {
+                price: 'asc'
+            },
+            take: 30
+        });
+        return JSON.parse(JSON.stringify(listings));
+    } catch {
+        return [];
+    }
+});
 
 export async function generateStaticParams() {
-    return VALID_RANGES.map((range) => ({
+    return VALID_BUDGET_RANGES.map((range) => ({
         range,
     }));
 }
 
-export async function generateMetadata({ params: { range, locale } }: any) {
-    // Basic dynamic title
+export async function generateMetadata({ params: { range, locale } }: { params: { range: string; locale: string } }): Promise<Metadata> {
+    if (!isValidBudgetRange(range)) {
+        return {};
+    }
+
+    const listings = await getBudgetListings(range);
+    const hasListings = listings.length > 0;
+    const title = getBudgetTitle(range, locale);
+    const description = getBudgetDescription(range, locale);
+    const canonicalUrl = getBudgetCanonicalUrl(range, locale);
+
     return {
-        title: locale === 'ar' ? 'سيارات حسب الميزانية' : 'Voitures par budget'
+        title: {
+            absolute: title,
+        },
+        description: description.substring(0, 160),
+        robots: hasListings ? undefined : { index: false, follow: true },
+        alternates: {
+            canonical: canonicalUrl,
+            languages: getBudgetHreflang(range),
+        },
+        openGraph: {
+            title,
+            description,
+            url: canonicalUrl,
+            type: 'website',
+            locale: locale === 'ar' ? 'ar_MA' : 'fr_MA',
+        }
     };
 }
 
-export default async function BudgetPage({ params: { range, locale } }: any) {
-    if (!VALID_RANGES.includes(range)) notFound();
+export default async function BudgetPage({ params: { range, locale } }: { params: { range: string; locale: string } }) {
+    if (!isValidBudgetRange(range)) notFound();
 
-    const priceQuery = parseRange(range);
+    const priceQuery = parseBudgetRange(range);
     if (!priceQuery) notFound();
 
-    const listings = await prisma.listing.findMany({
-        where: {
-            price: priceQuery,
-            status: 'approved',
-            visibility: 'public'
-        },
-        orderBy: {
-            price: 'asc'
-        },
-        take: 30
-    });
-
+    const listings = await getBudgetListings(range);
     const count = listings.length;
 
-    // Content Generation
+    // Content Generation for Visible UI
     let title = '';
     let description = '';
 
@@ -86,7 +123,7 @@ export default async function BudgetPage({ params: { range, locale } }: any) {
             <div className="container mx-auto px-4 pb-16">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                     {listings.map((l: any) => (
-                        <ListingCard key={l._id} listing={l} />
+                        <ListingCard key={l.id || l._id} listing={l} />
                     ))}
                 </div>
                 <InternalLinks />

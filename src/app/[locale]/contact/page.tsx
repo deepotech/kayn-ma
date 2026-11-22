@@ -5,9 +5,18 @@ import { Mail, Phone, MapPin, Send } from 'lucide-react';
 
 export async function generateMetadata({ params: { locale } }: { params: { locale: string } }) {
     const t = await getTranslations({ locale, namespace: 'Contact' });
+    const canonicalUrl = `https://www.cayn.ma/${locale}/contact`;
     return {
         title: `${t('title')} | Cayn.ma`,
         description: t('subtitle'),
+        alternates: {
+            canonical: canonicalUrl,
+            languages: {
+                'ar-MA': 'https://www.cayn.ma/ar/contact',
+                'fr-MA': 'https://www.cayn.ma/fr/contact',
+                'x-default': 'https://www.cayn.ma/ar/contact',
+            },
+        },
     };
 }
 

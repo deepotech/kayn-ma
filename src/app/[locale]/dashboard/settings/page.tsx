@@ -15,7 +15,7 @@ export default function SettingsPage() {
         phone: '',
         city: '',
     });
-    const [saving, setSaving] = useState(false);
+    const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'info'; text: string } | null>(null);
     const [initialized, setInitialized] = useState(false);
 
     // Initialize form data from auth user
@@ -30,14 +30,12 @@ export default function SettingsPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        setSaving(true);
-        try {
-            // TODO: Implement profile update API
-            await new Promise(resolve => setTimeout(resolve, 500));
-            alert(isRtl ? 'تم الحفظ!' : 'Enregistré !');
-        } finally {
-            setSaving(false);
-        }
+        setStatusMessage({
+            type: 'error',
+            text: isRtl
+                ? 'خدمة تحديث الملف الشخصي غير مفعلة حالياً على الخادم.'
+                : 'Le service de mise à jour du profil n\'est pas encore activé sur le serveur.'
+        });
     };
 
     if (loading) {
@@ -116,14 +114,19 @@ export default function SettingsPage() {
                     <p className="text-sm text-gray-500">{isRtl ? 'قريبا...' : 'Bientôt disponible...'}</p>
                 </div>
 
+                {statusMessage && (
+                    <div className="p-4 rounded-xl text-sm bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 border border-amber-200 dark:border-amber-900/50">
+                        {statusMessage.text}
+                    </div>
+                )}
+
                 <div className="pt-4 flex justify-end">
                     <button
                         type="submit"
-                        disabled={saving}
-                        className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 disabled:opacity-70 transition"
+                        className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition"
                     >
-                        {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
-                        {saving ? '...' : (isRtl ? 'حفظ التغييرات' : 'Enregistrer')}
+                        <Save className="h-5 w-5" />
+                        {isRtl ? 'حفظ التغييرات' : 'Enregistrer'}
                     </button>
                 </div>
 

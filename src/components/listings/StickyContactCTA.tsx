@@ -4,13 +4,20 @@ import { useTranslations } from 'next-intl';
 import { Phone, MessageCircle } from 'lucide-react';
 
 interface StickyContactCTAProps {
-    phoneNumber: string;
-    whatsappUrl: string;
+    phoneNumber?: string | null;
+    whatsappUrl?: string | null;
     listingId?: string;
 }
 
 export default function StickyContactCTA({ phoneNumber, whatsappUrl, listingId }: StickyContactCTAProps) {
     const t = useTranslations('ListingPage');
+
+    const hasPhone = Boolean(phoneNumber && phoneNumber.trim());
+    const hasWhatsapp = Boolean(whatsappUrl && whatsappUrl.trim());
+
+    if (!hasPhone && !hasWhatsapp) {
+        return null;
+    }
 
     const handleCallClick = () => {
         if (listingId) {
@@ -40,24 +47,28 @@ export default function StickyContactCTA({ phoneNumber, whatsappUrl, listingId }
             </p>
 
             <div className="flex gap-3 max-w-lg mx-auto">
-                <a
-                    href={`tel:${phoneNumber}`}
-                    onClick={handleCallClick}
-                    className="flex-1 flex items-center justify-center gap-2 py-3.5 px-4 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors"
-                >
-                    <Phone className="h-5 w-5" />
-                    {t('callSeller')}
-                </a>
-                <a
-                    href={whatsappUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={handleWhatsAppClick}
-                    className="flex-[1.3] flex items-center justify-center gap-2 py-3.5 px-4 bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold rounded-xl hover:from-green-600 hover:to-emerald-600 transition-all shadow-lg"
-                >
-                    <MessageCircle className="h-5 w-5" />
-                    {t('whatsappSeller')}
-                </a>
+                {hasPhone && (
+                    <a
+                        href={`tel:${phoneNumber}`}
+                        onClick={handleCallClick}
+                        className="flex-1 flex items-center justify-center gap-2 py-3.5 px-4 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors"
+                    >
+                        <Phone className="h-5 w-5" />
+                        {t('callSeller')}
+                    </a>
+                )}
+                {hasWhatsapp && (
+                    <a
+                        href={whatsappUrl!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={handleWhatsAppClick}
+                        className="flex-[1.3] flex items-center justify-center gap-2 py-3.5 px-4 bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold rounded-xl hover:from-green-600 hover:to-emerald-600 transition-all shadow-lg"
+                    >
+                        <MessageCircle className="h-5 w-5" />
+                        {t('whatsappSeller')}
+                    </a>
+                )}
             </div>
         </div>
     );

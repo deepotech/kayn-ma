@@ -6,8 +6,23 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         const { id } = params;
         const { type } = await request.json();
 
-        if (!id || !['whatsapp', 'call'].includes(type)) {
+        if (!id || !['whatsapp', 'call', 'view'].includes(type)) {
             return NextResponse.json({ error: 'Invalid parameters' }, { status: 400 });
+        }
+
+        if (type === 'view') {
+            const listing = await prisma.listing.findUnique({
+                where: { id },
+                select: { id: true, status: true, visibility: true }
+            });
+            if (!listing || listing.status !== 'approved' || listing.visibility !== 'public') {
+                return NextResponse.json({ error: 'Listing not found or unavailable' }, { status: 404 });
+            }
+            await prisma.listing.update({
+                where: { id },
+                data: { views: { increment: 1 } }
+            });
+            return NextResponse.json({ success: true });
         }
 
         await prisma.listing.update({

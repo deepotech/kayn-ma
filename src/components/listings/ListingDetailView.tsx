@@ -1,10 +1,8 @@
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
-import dbConnect from '@/lib/db';
-import Listing from '@/models/Listing';
+import prisma from '@/lib/db';
 import { Link } from '@/navigation';
-import { Button } from '@/components/ui/Button';
-import { Phone, MessageCircle, MapPin, Eye, ArrowLeft, Share2, Heart, Shield } from 'lucide-react';
+import { MapPin, Eye, ArrowLeft, Share2, Heart, Shield } from 'lucide-react';
 import ImageGallery from '@/components/listings/ImageGallery';
 import SpecsGrid from '@/components/listings/SpecsGrid';
 import SellerCard from '@/components/listings/SellerCard';
@@ -13,13 +11,66 @@ import ReportButton from '@/components/listings/ReportButton';
 import ListingContactButtons from '@/components/listings/ListingContactButtons';
 import { getRelativeTime, formatViews } from '@/lib/timeUtils';
 
-async function getListing(id: string) {
+interface ImageItem {
+    url: string;
+    publicId?: string;
+}
+
+interface ListingViewData {
+    id: string;
+    brand: string;
+    carModel: string;
+    year: number;
+    mileage: number | null;
+    fuelType: string;
+    transmission: string;
+    price: number;
+    pricePeriod?: string | null;
+    purpose?: string | null;
+    adType?: string | null;
+    description?: string | null;
+    city?: string;
+    phone?: string | null;
+    whatsapp?: string | null;
+    createdAt?: Date | string | null;
+    sellerName?: string | null;
+    sellerType?: string | null;
+    status?: string | null;
+    images?: ImageItem[];
+    views?: number;
+}
+
+async function getListing(id: string): Promise<ListingViewData | null> {
     try {
-        await dbConnect();
-        const listing = await Listing.findById(id).lean();
-        if (!listing) return null;
-        return JSON.parse(JSON.stringify(listing));
-    } catch (e) {
+        const row = await prisma.listing.findUnique({
+            where: { id },
+            include: { city: true },
+        });
+        if (!row) return null;
+        const images = Array.isArray(row.images) ? (row.images as unknown as ImageItem[]) : [];
+        return {
+            id: row.id,
+            brand: row.brandLabel || '',
+            carModel: row.carModelLabel || '',
+            year: row.year,
+            mileage: row.mileage,
+            fuelType: row.fuelType,
+            transmission: row.transmission,
+            price: row.price,
+            pricePeriod: row.pricePeriod,
+            purpose: row.purpose,
+            adType: row.adType,
+            description: row.description,
+            city: row.city?.name || row.city?.slug || '',
+            phone: row.phone,
+            whatsapp: row.whatsapp,
+            createdAt: row.createdAt,
+            sellerName: row.sellerName,
+            sellerType: row.sellerType,
+            status: row.status,
+            images,
+        };
+    } catch {
         return null;
     }
 }
@@ -33,30 +84,27 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
 
     if (!listing) notFound();
 
-    const phoneNumber = listing.phone || "0612345678";
+    const phoneNumber = listing.phone ? listing.phone.trim() : null;
+    const rawWhatsapp = listing.whatsapp ? listing.whatsapp.trim() : null;
+    const whatsappContactNumber = rawWhatsapp || null;
+
     const whatsappMessage = locale === 'ar'
         ? `مرحبا، أنا مهتم بإعلانك على Cayn.ma: ${listing.brand} ${listing.carModel} ${listing.year}`
         : `Bonjour, je suis intéressé par votre annonce sur Cayn.ma: ${listing.brand} ${listing.carModel} ${listing.year}`;
-    const whatsappUrl = `https://wa.me/212${phoneNumber.substring(1)}?text=${encodeURIComponent(whatsappMessage)}`;
+    const whatsappUrl = whatsappContactNumber
+        ? `https://wa.me/212${whatsappContactNumber.replace(/^(\+212|212|0)/, '')}?text=${encodeURIComponent(whatsappMessage)}`
+        : null;
 
     // Time and views
     const timeAgo = listing.createdAt ? getRelativeTime(listing.createdAt, locale) : '';
-    const getHashedViews = (listingId: string): number => {
-        let hash = 0;
-        for (let i = 0; i < listingId.length; i++) {
-            hash = ((hash << 5) - hash) + listingId.charCodeAt(i);
-            hash |= 0;
-        }
-        return Math.abs(hash % 450) + 50;
-    };
-    const views = listing.views ?? getHashedViews(id);
+    const views: number | undefined = typeof listing.views === 'number' ? listing.views : undefined;
 
     // JSON-LD
     const jsonLd = {
         '@context': 'https://schema.org',
         '@type': 'Product',
         name: `${listing.brand} ${listing.carModel} ${listing.year}`,
-        image: listing.images?.map((img: any) => img.url) || [],
+        image: listing.images?.map((img) => img.url) || [],
         description: listing.description,
         brand: { '@type': 'Brand', name: listing.brand },
         model: listing.carModel,
@@ -67,7 +115,7 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
             price: listing.price,
             itemCondition: 'https://schema.org/UsedCondition',
             availability: listing.status === 'active' ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
-            url: `https://cayn.ma/${locale}/cars/${id}`,
+            url: `https://www.cayn.ma/${locale}/cars/${id}`,
             seller: {
                 '@type': listing.sellerType === 'agency' ? 'Organization' : 'Person',
                 name: listing.sellerName || 'Vendeur'
@@ -140,12 +188,16 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
                                     )}
                                 </p>
                                 <div className="flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400">
-                                    <span className="flex items-center gap-1">
-                                        <Eye className="h-4 w-4" />
-                                        {formatViews(views, locale)} {t('views')}
-                                    </span>
-                                    <span>•</span>
-                                    <span>{timeAgo}</span>
+                                    {typeof views === 'number' && (
+                                        <>
+                                            <span className="flex items-center gap-1">
+                                                <Eye className="h-4 w-4" />
+                                                {formatViews(views, locale)} {t('views')}
+                                            </span>
+                                            {timeAgo && <span>•</span>}
+                                        </>
+                                    )}
+                                    {timeAgo && <span>{timeAgo}</span>}
                                 </div>
                             </div>
 
@@ -179,10 +231,10 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
                             {/* Mobile: Seller Card */}
                             <div className="lg:hidden">
                                 <SellerCard
-                                    sellerName={listing.sellerName}
-                                    sellerType={listing.sellerType}
-                                    memberSince={listing.createdAt}
-                                    isVerified={true}
+                                    sellerName={listing.sellerName || undefined}
+                                    sellerType={listing.sellerType === 'agency' ? 'agency' : 'individual'}
+                                    memberSince={listing.createdAt ? new Date(listing.createdAt).toISOString() : undefined}
+                                    isVerified={false}
                                 />
                             </div>
 
@@ -217,12 +269,16 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
                                         )}
                                     </p>
                                     <div className="flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400 mb-6">
-                                        <span className="flex items-center gap-1">
-                                            <Eye className="h-4 w-4" />
-                                            {formatViews(views, locale)} {t('views')}
-                                        </span>
-                                        <span>•</span>
-                                        <span>{timeAgo}</span>
+                                        {typeof views === 'number' && (
+                                            <>
+                                                <span className="flex items-center gap-1">
+                                                    <Eye className="h-4 w-4" />
+                                                    {formatViews(views, locale)} {t('views')}
+                                                </span>
+                                                {timeAgo && <span>•</span>}
+                                            </>
+                                        )}
+                                        {timeAgo && <span>{timeAgo}</span>}
                                     </div>
 
                                     {/* CTA Buttons */}
@@ -240,10 +296,10 @@ export default async function ListingDetailView({ id, locale }: { id: string, lo
 
                                 {/* Seller Card */}
                                 <SellerCard
-                                    sellerName={listing.sellerName}
-                                    sellerType={listing.sellerType}
-                                    memberSince={listing.createdAt}
-                                    isVerified={true}
+                                    sellerName={listing.sellerName || undefined}
+                                    sellerType={listing.sellerType === 'agency' ? 'agency' : 'individual'}
+                                    memberSince={listing.createdAt ? new Date(listing.createdAt).toISOString() : undefined}
+                                    isVerified={false}
                                 />
                             </div>
                         </div>

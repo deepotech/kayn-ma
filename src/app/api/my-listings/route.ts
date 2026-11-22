@@ -1,31 +1,70 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { verifyAuth } from '@/lib/auth';
+import { validateAndCreateListing, checkRateLimit } from '@/lib/listings/create-listing-service';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
     try {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
         const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId');
+        const requestedUserId = searchParams.get('userId');
         const status = searchParams.get('status');
         const q = searchParams.get('q');
 
-        if (!userId) return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-
-        const where: any = { userId };
-        if (status && status !== 'all') where.status = status;
-        if (q) {
-            where.OR = [
-                { title: { contains: q, mode: 'insensitive' } },
-                { brandLabel: { contains: q, mode: 'insensitive' } },
-                { carModelLabel: { contains: q, mode: 'insensitive' } },
-            ];
+        // Verify ownership: non-admins cannot query another user's listings
+        let targetUserId = authUser.uid;
+        if (requestedUserId) {
+            if (requestedUserId === authUser.uid || requestedUserId === authUser.dbUserId) {
+                targetUserId = requestedUserId;
+            } else if (authUser.role === 'admin') {
+                targetUserId = requestedUserId;
+            } else {
+                return NextResponse.json({ error: 'Forbidden: Access to another user\'s listings is denied' }, { status: 403 });
+            }
         }
+
+        const conditions: any[] = [];
+        if (requestedUserId && authUser.role === 'admin') {
+            conditions.push({ userId: targetUserId });
+        } else {
+            conditions.push({
+                OR: [
+                    { userId: authUser.uid },
+                    { userId: authUser.dbUserId }
+                ]
+            });
+        }
+
+        if (status && status !== 'all') {
+            conditions.push({ status });
+        }
+
+        if (q) {
+            conditions.push({
+                OR: [
+                    { title: { contains: q, mode: 'insensitive' } },
+                    { brandLabel: { contains: q, mode: 'insensitive' } },
+                    { carModelLabel: { contains: q, mode: 'insensitive' } },
+                ]
+            });
+        }
+
+        const where: any = conditions.length === 1 ? conditions[0] : { AND: conditions };
 
         const listings = await prisma.listing.findMany({
             where,
             orderBy: { createdAt: 'desc' },
-            include: { city: true }
+            include: { city: true },
+            take: 100
         });
 
         return NextResponse.json(listings);
@@ -35,96 +74,81 @@ export async function GET(request: NextRequest) {
     }
 }
 
-function slugify(text: string): string {
-    return text
-        .toString()
-        .toLowerCase()
-        .trim()
-        .replace(/\s+/g, '-')
-        .replace(/[^\w\-]+/g, '')
-        .replace(/\-\-+/g, '-')
-        .replace(/^-+/, '')
-        .replace(/-+$/, '');
-}
-
-function normalizeField(val: any): { label: string; slug: string } {
-    if (!val) return { label: '', slug: '' };
-    if (typeof val === 'string') {
-        return { label: val, slug: slugify(val) };
-    }
-    if (typeof val === 'object') {
-        const label = val.label || val.name || val.fr || val.ar || '';
-        const slug = val.slug || slugify(label);
-        return { label, slug };
-    }
-    return { label: String(val), slug: slugify(String(val)) };
-}
-
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json();
-        if (!body.userId) return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+        const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
 
-        const brandObj = normalizeField(body.brand === 'other' ? body.brandCustom : body.brand);
-        const modelObj = normalizeField(body.carModel || (body.model === 'other' ? body.modelCustom : body.model));
-        const cityObj = normalizeField(body.city === 'other' ? body.cityCustom : body.city);
-        const bodyTypeObj = normalizeField(body.bodyType);
+        if (!checkRateLimit(ip)) {
+            return NextResponse.json({ success: false, error: 'Too many requests. Please wait a moment.' }, { status: 429 });
+        }
 
-        const citySlug = cityObj.slug || slugify(cityObj.label || 'morocco');
-        const cityRecord = await prisma.city.upsert({
-            where: { slug: citySlug },
-            update: {},
-            create: { name: cityObj.label || citySlug, slug: citySlug }
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ success: false, error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ success: false, error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
+        let body: any;
+        try {
+            body = await request.json();
+        } catch {
+            return NextResponse.json({ success: false, error: 'Invalid JSON in request body' }, { status: 400 });
+        }
+
+        // Honeypot check
+        if (body.website) {
+            return NextResponse.json({ success: true, data: { _id: 'fake' } }, { status: 201 });
+        }
+
+        // Enforce verified identity: client cannot assign arbitrary userId unless admin
+        const effectiveUserId = (authUser.role === 'admin' && body.userId) ? body.userId : authUser.uid;
+
+        // Prevent duplicate submissions within 60 seconds
+        const numPrice = Number(body.price);
+        if (effectiveUserId && body.title && !isNaN(numPrice)) {
+            const existingDuplicate = await prisma.listing.findFirst({
+                where: {
+                    userId: effectiveUserId,
+                    title: body.title,
+                    price: numPrice,
+                    createdAt: { gt: new Date(Date.now() - 60000) }
+                }
+            });
+            if (existingDuplicate) {
+                return NextResponse.json({
+                    success: true,
+                    data: existingDuplicate,
+                    _id: existingDuplicate.id,
+                    ...existingDuplicate
+                }, { status: 200 });
+            }
+        }
+
+        // Normalize field aliases before validation
+        if (!body.fuelType && body.fuel) body.fuelType = body.fuel;
+        if (!body.carModel && body.model) body.carModel = body.model;
+
+        // Strict validation: price [100/1000, 500000000], year [1950, new Date().getFullYear() + 1] via validateAndCreateListing
+        const result = await validateAndCreateListing(body, {
+            userId: effectiveUserId,
+            isAdmin: authUser.role === 'admin'
         });
 
-        const brandLabel = brandObj.label || 'Autre';
-        const brandSlug = brandObj.slug || slugify(brandLabel);
-        const carModelLabel = modelObj.label || 'Autre';
-        const carModelSlug = modelObj.slug || slugify(carModelLabel);
+        if (!result.success || !result.listing) {
+            return NextResponse.json({ success: false, error: result.error || 'Failed to create listing' }, { status: 400 });
+        }
 
-        const title = body.title || `${brandLabel} ${carModelLabel} ${body.year || ''}`.trim();
-
-        const listingData: any = {
-            purpose: body.purpose || 'sale',
-            adType: body.purpose === 'rent' ? 'rental' : 'sale',
-            condition: body.condition || 'used',
-            sellerType: body.sellerType || 'individual',
-            agencyName: body.sellerType === 'agency' ? body.agencyName : null,
-            title,
-            description: body.description || null,
-            price: Number(body.price) || 0,
-            pricePeriod: body.purpose === 'rent' ? (body.pricePeriod || 'day') : null,
-            currency: body.currency || 'MAD',
-            brandLabel,
-            brandSlug,
-            carModelLabel,
-            carModelSlug,
-            bodyTypeLabel: bodyTypeObj.label || 'Berline',
-            bodyTypeSlug: bodyTypeObj.slug || 'sedan',
-            cityId: cityRecord.id,
-            year: Number(body.year) || new Date().getFullYear(),
-            mileage: Number(body.mileage) || 0,
-            fuelType: body.fuelType || body.fuel || 'Diesel',
-            transmission: body.transmission || 'Manual',
-            images: body.images || [],
-            phone: body.phone || '',
-            whatsapp: body.whatsapp || null,
-            userId: body.userId,
-            sellerName: body.sellerName || null,
-            status: 'approved',
-            visibility: 'public',
-            isReported: false,
-            reportsCount: 0,
-            publishedAt: new Date(),
-        };
-
-        const listing = await prisma.listing.create({
-            data: listingData
-        });
-
-        return NextResponse.json({ success: true, data: listing, id: listing.id });
+        const listing = result.listing;
+        return NextResponse.json({
+            success: true,
+            data: listing,
+            _id: listing.id,
+            ...listing
+        }, { status: 201 });
     } catch (error: any) {
         console.error('Error creating listing:', error);
-        return NextResponse.json({ error: error.message || 'Failed to create listing' }, { status: 500 });
+        return NextResponse.json({ success: false, error: error.message || 'Failed to create listing' }, { status: 500 });
     }
 }

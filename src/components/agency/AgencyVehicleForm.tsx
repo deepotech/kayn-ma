@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BRANDS, FUEL_TYPES, TRANSMISSIONS, YEARS, BODY_TYPES } from '@/constants/data';
 import { AgencyVehicleNormalized } from '@/lib/rent-agencies/normalize';
+import { useAuth } from '@/components/auth/AuthContext';
 
 interface AgencyVehicleFormProps {
     initialData?: AgencyVehicleNormalized;
@@ -37,6 +38,7 @@ export default function AgencyVehicleForm({ initialData, isEditing = false }: Ag
     const locale = useLocale();
     const isRtl = locale === 'ar';
     const router = useRouter();
+    const { user } = useAuth();
 
     const [activeTab, setActiveTab] = useState<'basics' | 'photos' | 'pricing' | 'status'>('basics');
     const [submitting, setSubmitting] = useState(false);
@@ -143,26 +145,50 @@ export default function AgencyVehicleForm({ initialData, isEditing = false }: Ag
             }
         }
 
+        if (!user) {
+            setError(isRtl ? 'يرجى تسجيل الدخول لرفع الصور.' : 'Authentification requise. Veuillez vous connecter pour télécharger des images.');
+            e.target.value = '';
+            return;
+        }
+
         setUploadingImage(true);
         setError(null);
 
         try {
+            let token: string | null = null;
+            try {
+                token = await user.getIdToken();
+            } catch (tokenErr) {
+                console.error('[AgencyVehicleForm] Failed to get Firebase token:', tokenErr);
+                throw new Error(isRtl ? 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' : 'Session expirée. Veuillez vous reconnecter.');
+            }
+
+            if (!token) {
+                throw new Error(isRtl ? 'يرجى تسجيل الدخول لرفع الصور.' : 'Authentification requise. Veuillez vous connecter pour télécharger des images.');
+            }
+
             const compressed = await Promise.all(toUpload.map(compressImage));
             const res = await fetch('/api/upload', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`
+                },
                 body: JSON.stringify({ images: compressed })
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
-                throw new Error(data.error || 'Failed to upload image');
+                if (res.status === 401) {
+                    throw new Error(isRtl ? 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' : 'Session expirée. Veuillez vous reconnecter.');
+                }
+                throw new Error(data.error || (isRtl ? 'فشل تحميل الصور' : 'Échec du téléchargement des images'));
             }
 
             if (data.images) {
                 setImages(prev => [...prev, ...data.images]);
             }
         } catch (err: any) {
-            setError(err.message || 'Image upload failed');
+            setError(err.message || (isRtl ? 'فشل تحميل الصور' : 'Échec du téléchargement des images'));
         } finally {
             setUploadingImage(false);
             e.target.value = '';
@@ -237,9 +263,17 @@ export default function AgencyVehicleForm({ initialData, isEditing = false }: Ag
                 : '/api/agency/vehicles';
             const method = isEditing ? 'PUT' : 'POST';
 
+            const saveHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (user) {
+                try {
+                    const token = await user.getIdToken();
+                    if (token) saveHeaders['Authorization'] = `Bearer ${token}`;
+                } catch {}
+            }
+
             const res = await fetch(url, {
                 method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: saveHeaders,
                 body: JSON.stringify(payload)
             });
 

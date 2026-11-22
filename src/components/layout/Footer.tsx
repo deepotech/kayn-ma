@@ -5,8 +5,8 @@ import { Link } from '@/navigation';
 import { useTranslations, useLocale } from 'next-intl';
 import { CITIES, getCityName } from '@/constants/cities';
 
-// Top 6 cities to display in footer
-const FOOTER_CITIES = CITIES.slice(0, 6);
+// Top 6 eligible cities to display in footer (excluding empty/noindex cities like Salé)
+const FOOTER_CITIES = CITIES.filter(c => c.slug !== 'sale').slice(0, 6);
 
 export default function Footer() {
     const t = useTranslations('Footer');
@@ -46,6 +46,11 @@ export default function Footer() {
                                 <Link href="/cars?purpose=rent" className="hover:text-blue-400 transition-colors">{tCategories('rental')}</Link>
                             </li>
                             <li>
+                                <Link href="/cars/direct" className="hover:text-blue-400 transition-colors">
+                                    {locale === 'ar' ? 'سيارات بدون وسيط' : 'Sans intermédiaire'}
+                                </Link>
+                            </li>
+                            <li>
                                 <Link href="/sell-car" className="text-blue-400 hover:text-blue-300 font-semibold transition-colors flex items-center gap-1.5">
                                     <span>{t('sellCar')}</span>
                                 </Link>
@@ -59,7 +64,7 @@ export default function Footer() {
                         <ul className="space-y-2 text-sm">
                             {FOOTER_CITIES.map(city => (
                                 <li key={city.slug}>
-                                    <Link href={`/cars?city=${city.slug}`} className="hover:text-blue-400 transition-colors">
+                                    <Link href={`/cars/city/${city.slug}`} className="hover:text-blue-400 transition-colors">
                                         {getCityName(city, locale)}
                                     </Link>
                                 </li>

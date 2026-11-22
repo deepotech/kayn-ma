@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { revalidatePath } from 'next/cache';
+import { verifyAuth } from '@/lib/auth';
+import { sanitizeListingDescription } from '@/lib/import/sanitize-description';
+import { isVehicleImportEnabled, checkImportedLock } from '@/lib/import/feature-guard';
+import { MAX_IMAGES_PER_LISTING, isValidImageObject } from '@/lib/listings/image-validation';
 
 const revalidateListingPaths = (listingId: string) => {
     ['ar', 'fr'].forEach(locale => {
@@ -23,6 +27,11 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
         if (!listing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
 
+        // Public privacy: do not expose listings that are paused, hidden, or revoked
+        if (listing.status !== 'approved' || listing.visibility !== 'public') {
+            return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+        }
+
         return NextResponse.json({ success: true, data: listing });
     } catch (error) {
         console.error('Error fetching listing:', error);
@@ -33,19 +42,59 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
     try {
         const { id } = params;
-        const body = await request.json();
         if (!id) return NextResponse.json({ error: 'ID required' }, { status: 400 });
 
-        const existingListing = await prisma.listing.findUnique({ where: { id } });
-        if (!existingListing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
-
-        if (body.userId && existingListing.userId !== body.userId) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        // 1. Strict server-side authentication check
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
         }
 
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is banned' }, { status: 403 });
+        }
+
+        // 2. Fetch existing listing WITHOUT vehicleImport relation (core query isolated)
+        const existingListing = await prisma.listing.findUnique({
+            where: { id }
+        });
+
+        if (!existingListing) {
+            return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+        }
+
+        // 3. Ownership / Admin authorization
+        const isOwner = (existingListing.userId === authUser.uid || existingListing.userId === authUser.dbUserId);
+        const isAdmin = authUser.role === 'admin';
+
+        if (!isOwner && !isAdmin) {
+            return NextResponse.json({ error: 'Forbidden: You are not authorized to modify this listing' }, { status: 403 });
+        }
+
+        // 4. Guard against direct edits bypassing the VehicleImport consent workflow
+        const importLock = await checkImportedLock(id);
+        if (importLock.locked) {
+            return NextResponse.json({
+                error: importLock.error || 'This listing was created through the vehicle import workflow and cannot be modified directly outside the consent workflow.',
+                code: 'IMPORTED_LISTING_LOCKED'
+            }, { status: 400 });
+        }
+
+        const body = await request.json();
         const updateData: any = { updatedAt: new Date() };
 
-        if (body.status) {
+        if (body.status !== undefined) {
+            const allowedStatuses = isAdmin 
+                ? ['approved', 'active', 'paused', 'pending_review', 'rejected'] 
+                : ['approved', 'active', 'paused'];
+            if (!allowedStatuses.includes(body.status)) {
+                return NextResponse.json({ error: `Invalid status: ${body.status}` }, { status: 400 });
+            }
+
+            if (!isAdmin && existingListing.status === 'rejected') {
+                return NextResponse.json({ error: 'Cannot reactivate a rejected listing. Please contact support.' }, { status: 403 });
+            }
+
             updateData.status = body.status;
             if (['active', 'published', 'approved'].includes(body.status)) {
                 updateData.publishedAt = new Date();
@@ -53,9 +102,28 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
             }
         }
 
-        const allowedUpdates = ['title', 'price', 'description', 'images', 'sold'];
+        if (body.images !== undefined) {
+            if (!Array.isArray(body.images)) {
+                return NextResponse.json({ error: 'Images must be an array' }, { status: 400 });
+            }
+            if (body.images.length > MAX_IMAGES_PER_LISTING) {
+                return NextResponse.json({ error: `Maximum ${MAX_IMAGES_PER_LISTING} images allowed` }, { status: 400 });
+            }
+            if (!body.images.every(isValidImageObject)) {
+                return NextResponse.json({ error: 'Invalid image format or non-permitted storage domain' }, { status: 400 });
+            }
+            updateData.images = body.images;
+        }
+
+        const allowedUpdates = ['title', 'price', 'description', 'sold'];
         allowedUpdates.forEach(key => {
-            if (body[key] !== undefined) updateData[key] = body[key];
+            if (body[key] !== undefined) {
+                if (key === 'description' && typeof body[key] === 'string') {
+                    updateData[key] = sanitizeListingDescription(body[key]);
+                } else {
+                    updateData[key] = body[key];
+                }
+            }
         });
 
         const updatedListing = await prisma.listing.update({ where: { id }, data: updateData });
@@ -71,15 +139,42 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
 export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
     try {
         const { id } = params;
-        const { searchParams } = new URL(request.url);
-        const userId = searchParams.get('userId');
         if (!id) return NextResponse.json({ error: 'ID required' }, { status: 400 });
 
-        const existingListing = await prisma.listing.findUnique({ where: { id } });
-        if (!existingListing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+        // 1. Strict server-side authentication check
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required' }, { status: 401 });
+        }
 
-        if (userId && existingListing.userId !== userId) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is banned' }, { status: 403 });
+        }
+
+        // 2. Fetch existing listing WITHOUT vehicleImport relation (core query isolated)
+        const existingListing = await prisma.listing.findUnique({
+            where: { id }
+        });
+
+        if (!existingListing) {
+            return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+        }
+
+        // 3. Ownership / Admin authorization
+        const isOwner = (existingListing.userId === authUser.uid || existingListing.userId === authUser.dbUserId);
+        const isAdmin = authUser.role === 'admin';
+
+        if (!isOwner && !isAdmin) {
+            return NextResponse.json({ error: 'Forbidden: You are not authorized to delete this listing' }, { status: 403 });
+        }
+
+        // 4. Guard against direct deletion bypassing the VehicleImport consent workflow
+        const importLock = await checkImportedLock(id);
+        if (importLock.locked) {
+            return NextResponse.json({
+                error: importLock.error || 'This listing was created through the vehicle import workflow and cannot be deleted directly outside the consent workflow.',
+                code: 'IMPORTED_LISTING_LOCKED'
+            }, { status: 400 });
         }
 
         await prisma.listing.delete({ where: { id } });

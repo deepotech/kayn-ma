@@ -1,21 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Follow from '@/models/Follow';
-import { auth } from '@/lib/firebase-admin';
-
-// Helper to verify Firebase token
-async function verifyAuth(request: NextRequest): Promise<string | null> {
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) return null;
-
-    const token = authHeader.split('Bearer ')[1];
-    try {
-        const decodedToken = await auth.verifyIdToken(token);
-        return decodedToken.uid;
-    } catch {
-        return null;
-    }
-}
+import prisma from '@/lib/db';
+import { verifyAuth } from '@/lib/auth';
 
 // GET /api/follow/[userId] - Check if following
 export async function GET(
@@ -23,19 +8,25 @@ export async function GET(
     { params }: { params: { userId: string } }
 ) {
     try {
-        const followerId = await verifyAuth(request);
-        if (!followerId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        const followerId = authUser.uid;
 
         const followingId = params.userId;
         if (!followingId) {
             return NextResponse.json({ error: 'Missing userId' }, { status: 400 });
         }
 
-        await dbConnect();
-
-        const exists = await Follow.exists({ followerId, followingId });
+        const exists = await prisma.follow.findUnique({
+            where: {
+                followerId_followingId: {
+                    followerId,
+                    followingId
+                }
+            }
+        });
 
         return NextResponse.json({
             success: true,
@@ -53,10 +44,11 @@ export async function POST(
     { params }: { params: { userId: string } }
 ) {
     try {
-        const followerId = await verifyAuth(request);
-        if (!followerId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        const followerId = authUser.uid;
 
         const followingId = params.userId;
         if (!followingId) {
@@ -67,14 +59,19 @@ export async function POST(
             return NextResponse.json({ error: 'Cannot follow self' }, { status: 400 });
         }
 
-        await dbConnect();
-
-        // Upsert to handle potential race conditions or re-following
-        await Follow.findOneAndUpdate(
-            { followerId, followingId },
-            { followerId, followingId },
-            { upsert: true, new: true }
-        );
+        await prisma.follow.upsert({
+            where: {
+                followerId_followingId: {
+                    followerId,
+                    followingId
+                }
+            },
+            update: {},
+            create: {
+                followerId,
+                followingId
+            }
+        });
 
         return NextResponse.json({
             success: true,
@@ -92,19 +89,23 @@ export async function DELETE(
     { params }: { params: { userId: string } }
 ) {
     try {
-        const followerId = await verifyAuth(request);
-        if (!followerId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        const followerId = authUser.uid;
 
         const followingId = params.userId;
         if (!followingId) {
             return NextResponse.json({ error: 'Missing userId' }, { status: 400 });
         }
 
-        await dbConnect();
-
-        await Follow.findOneAndDelete({ followerId, followingId });
+        await prisma.follow.deleteMany({
+            where: {
+                followerId,
+                followingId
+            }
+        });
 
         return NextResponse.json({
             success: true,

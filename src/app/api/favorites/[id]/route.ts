@@ -1,21 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Favorite from '@/models/Favorite';
-import { auth } from '@/lib/firebase-admin';
-
-// Helper to verify Firebase token
-async function verifyAuth(request: NextRequest): Promise<string | null> {
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) return null;
-
-    const token = authHeader.split('Bearer ')[1];
-    try {
-        const decodedToken = await auth.verifyIdToken(token);
-        return decodedToken.uid;
-    } catch {
-        return null;
-    }
-}
+import prisma from '@/lib/db';
+import { verifyAuth } from '@/lib/auth';
 
 // DELETE /api/favorites/[id] - Remove a favorite
 export async function DELETE(
@@ -23,27 +8,29 @@ export async function DELETE(
     { params }: { params: { id: string } }
 ) {
     try {
-        const userId = await verifyAuth(request);
-        if (!userId) {
+        const authUser = await verifyAuth(request);
+        if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        const userId = authUser.uid;
 
         const { id } = params;
         if (!id) {
             return NextResponse.json({ error: 'Favorite ID is required' }, { status: 400 });
         }
 
-        await dbConnect();
-
-        // Try to delete by favorite ID or listingId
-        const result = await Favorite.findOneAndDelete({
-            $or: [
-                { _id: id, userId },
-                { listingId: id, userId }
-            ]
+        // Try to delete by favorite ID or listingId for this user
+        const result = await prisma.favorite.deleteMany({
+            where: {
+                userId,
+                OR: [
+                    { id },
+                    { listingId: id }
+                ]
+            }
         });
 
-        if (!result) {
+        if (result.count === 0) {
             return NextResponse.json({ error: 'Favorite not found' }, { status: 404 });
         }
 

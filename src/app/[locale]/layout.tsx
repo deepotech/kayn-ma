@@ -12,11 +12,12 @@ import { FavoritesProvider } from "@/components/providers/FavoritesProvider";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://www.cayn.ma'),
   title: {
     template: "%s | كاين السيارات",
     default: "Cayn.ma | كاين السيارات"
   },
-  description: "Clasifieds in Morocco",
+  description: "Classifieds in Morocco",
   openGraph: {
     siteName: "كاين السيارات",
   },

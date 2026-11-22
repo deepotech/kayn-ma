@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "./.test-out",
+    "noEmit": false,
+    "jsx": "react",
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "baseUrl": ".",
+    "esModuleInterop": true
+  },
+  "include": [
+    "src/lib/model-seo.ts",
+    "src/constants/car-brands-models.ts",
+    "src/tests/model-landing.test.ts"
+  ],
+  "exclude": ["node_modules"]
+}

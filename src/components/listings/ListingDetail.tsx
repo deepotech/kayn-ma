@@ -2,7 +2,7 @@ import { getFormatter, getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import prisma from '@/lib/db';
 import { Link } from '@/navigation';
-import { Phone, MessageCircle, MapPin, Eye, ArrowLeft, Share2, Shield, Settings } from 'lucide-react';
+import { MapPin, Eye, ArrowLeft, Shield, Settings } from 'lucide-react';
 import ImageGallery from '@/components/listings/ImageGallery';
 import ShareButton from './ShareButton';
 import SpecsGrid from '@/components/listings/SpecsGrid';
@@ -14,13 +14,19 @@ import SimilarListings from '@/components/listings/SimilarListings';
 import FavoriteButton from '@/components/listings/FavoriteButton';
 import { getRelativeTime, formatViews } from '@/lib/timeUtils';
 import { normalizeListing } from '@/lib/listings/normalizeListing';
+import ListingViewTracker from '@/components/listings/ListingViewTracker';
+import JsonLd from '@/components/seo/JsonLd';
+import { generateListingJsonLd } from '@/lib/seo/listing-structured-data';
+import { SUPPORTED_MODEL_SLUGS } from '@/lib/model-seo';
+import { getBrandCityQualification } from '@/lib/brand-city-seo';
+import { getBudgetRangeForPrice, getBudgetShortLabel } from '@/lib/seo/budget-seo';
 
 async function getListing(id: string) {
     try {
         const listing = await prisma.listing.findUnique({ where: { id }, include: { city: true } });
         if (!listing) return null;
         return listing;
-    } catch (e) {
+    } catch {
         return null;
     }
 }
@@ -42,7 +48,9 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
     const listing = normalizeListing(rawListing)!;
 
     // --- Helpers for UI logic ---
-    const phoneNumber = listing.phone || "0600000000";
+    const phoneNumber = listing.phone ? listing.phone.trim() : null;
+    const rawWhatsapp = listing.whatsapp ? listing.whatsapp.trim() : null;
+    const whatsappContactNumber = rawWhatsapp || null;
 
     // Helper object for loose access to legacy/mixed types
     const l = listing as any;
@@ -55,19 +63,13 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
     const whatsappMessage = locale === 'ar'
         ? `مرحبا، أنا مهتم بإعلانك على Cayn.ma: ${brandLabel} ${modelLabel} ${l.year}`
         : `Bonjour, je suis intéressé par votre annonce sur Cayn.ma: ${brandLabel} ${modelLabel} ${l.year}`;
-    const whatsappUrl = `https://wa.me/212${phoneNumber.substring(1)}?text=${encodeURIComponent(whatsappMessage)}`;
+    const whatsappUrl = whatsappContactNumber
+        ? `https://wa.me/212${whatsappContactNumber.replace(/^(\+212|212|0)/, '')}?text=${encodeURIComponent(whatsappMessage)}`
+        : null;
 
     // Time and Views
     const timeAgo = l.createdAt ? getRelativeTime(l.createdAt, locale) : '';
-    const getHashedViews = (id: string): number => {
-        let hash = 0;
-        for (let i = 0; i < id.length; i++) {
-            hash = ((hash << 5) - hash) + id.charCodeAt(i);
-            hash |= 0;
-        }
-        return Math.abs(hash % 450) + 50;
-    };
-    const views = l.views ?? getHashedViews(id);
+    const views: number | undefined = typeof l.views === 'number' ? l.views : undefined;
 
     // Home > AdType > Brand > Model > City
     const isRent = l.purpose === 'rent' || l.adType === 'rental';
@@ -82,35 +84,34 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
     const modelSlug = modelSlugRaw;
     const citySlug = citySlugRaw;
 
-    // --- JSON-LD ---
-    const jsonLd = {
-        '@context': 'https://schema.org',
-        '@type': isRent ? 'Product' : 'Vehicle',
-        name: `${brandLabel} ${modelLabel} ${l.year}`,
-        image: listing.images?.map((img: any) => img.url) || [],
-        description: l.description,
-        brand: { '@type': 'Brand', name: brandLabel },
-        model: modelLabel,
-        vehicleModelDate: l.year,
-        offers: {
-            '@type': 'Offer',
-            priceCurrency: 'MAD',
-            price: l.price,
-            availability: l.status === 'active' ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
-            itemCondition: 'https://schema.org/UsedCondition',
-            seller: {
-                '@type': l.sellerType === 'agency' ? 'Organization' : 'Person',
-                name: l.sellerName || 'Vendeur'
-            }
-        }
-    };
+    const isWhitelistedModel = Boolean(
+        brandSlug &&
+        modelSlug &&
+        SUPPORTED_MODEL_SLUGS[brandSlug.toLowerCase()]?.includes(modelSlug.toLowerCase())
+    );
+    const modelBreadcrumbHref = isWhitelistedModel
+        ? `/cars/brand/${brandSlug}/${modelSlug}`
+        : `/cars/brand/${brandSlug}?model=${modelSlug}`;
+
+    // --- Contextual Internal Links (Phase 4A.1) ---
+    const brandCityQualification = await getBrandCityQualification(brandSlug, citySlug);
+    const budgetRange = getBudgetRangeForPrice(l.price);
+    const budgetLabel = budgetRange ? getBudgetShortLabel(budgetRange, locale) : null;
+    const hasContextualLinks = Boolean((brandCityQualification && brandCityQualification.isQualified) || budgetRange);
+
+    // --- Authoritative Structured Data ---
+    const jsonLd = generateListingJsonLd({
+        ...l,
+        id: l.id || id,
+        brandLabel,
+        carModelLabel: modelLabel,
+        images: listing.images
+    }, locale);
 
     return (
         <>
-            <script
-                type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-            />
+            <ListingViewTracker listingId={id} />
+            {jsonLd && <JsonLd data={jsonLd} />}
 
             <div className="min-h-screen bg-gray-50 dark:bg-zinc-950 pb-24 lg:pb-12 text-gray-900 dark:text-gray-100">
                 {/* 1. Improved Top Bar / Navigation */}
@@ -129,11 +130,11 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                                     {isRent ? tCommon('rent') : tCommon('sale')}
                                 </Link>
                                 <span>/</span>
-                                <Link href={`/cars/${brandSlug}`} className="hover:text-blue-600 font-medium text-gray-900 dark:text-white">
+                                <Link href={`/cars/brand/${brandSlug}`} className="hover:text-blue-600 font-medium text-gray-900 dark:text-white">
                                     {brandLabel}
                                 </Link>
                                 <span>/</span>
-                                <Link href={`/cars/${brandSlug}?model=${modelSlug}`} className="hover:text-blue-600">
+                                <Link href={modelBreadcrumbHref} className="hover:text-blue-600">
                                     {modelLabel}
                                 </Link>
                             </nav>
@@ -144,7 +145,7 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                             <ShareButton
                                 title={`${brandLabel} ${modelLabel} ${l.year} | Cayn.ma`}
                                 text={locale === 'ar' ? 'شاهد هذا الإعلان على Cayn.ma' : 'Regardez cette annonce sur Cayn.ma'}
-                                url={`https://cayn.ma/cars/${id}`}
+                                url={`https://www.cayn.ma/${locale}/cars/${id}`}
                                 label={t('share')}
                             />
                             <FavoriteButton listingId={id} />
@@ -189,7 +190,7 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                                     </div>
                                     <div className="flex items-center gap-2 text-gray-500 mt-2 text-sm">
                                         <MapPin className="h-4 w-4" />
-                                        <Link href={`/cars/${citySlug}`} className="hover:underline">{cityLabel}</Link>
+                                        <Link href={`/cars/city/${citySlug}`} className="hover:underline">{cityLabel}</Link>
                                         <span>•</span>
                                         <span>{timeAgo}</span>
                                     </div>
@@ -250,6 +251,46 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                                 </div>
                             </div>
 
+                            {/* Contextual Internal Links (Phase 4A.1) */}
+                            {hasContextualLinks && (
+                                <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 border border-gray-200 dark:border-zinc-800">
+                                    <h3 className="text-base font-bold text-gray-900 dark:text-white mb-3">
+                                        {locale === 'ar' ? 'استكشف خيارات مشابهة' : 'Explorer des options similaires'}
+                                    </h3>
+                                    <div className="flex flex-wrap gap-2.5">
+                                        {brandCityQualification && brandCityQualification.isQualified && (
+                                            <Link
+                                                href={`/cars/brand/${brandCityQualification.canonicalBrandSlug}/city/${brandCityQualification.canonicalCitySlug}`}
+                                                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded-xl hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200/60 dark:border-blue-800/40 transition-colors"
+                                            >
+                                                <MapPin className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                                                <span>
+                                                    {locale === 'ar'
+                                                        ? `سيارات ${brandLabel} في ${cityLabel}`
+                                                        : `Toutes les ${brandLabel} à ${cityLabel}`}
+                                                </span>
+                                                <span className="text-xs opacity-75 font-normal">
+                                                    ({brandCityQualification.count})
+                                                </span>
+                                            </Link>
+                                        )}
+
+                                        {budgetRange && (
+                                            <Link
+                                                href={`/cars/budget/${budgetRange}`}
+                                                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-zinc-700 border border-gray-200 dark:border-zinc-700 transition-colors"
+                                            >
+                                                <span>
+                                                    {locale === 'ar'
+                                                        ? `سيارات في نفس الميزانية (${budgetLabel})`
+                                                        : `Dans le même budget (${budgetLabel})`}
+                                                </span>
+                                            </Link>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Similar Listings */}
                             <div id="similar-section">
                                 <SimilarListings currentListing={l} locale={locale} />
@@ -302,10 +343,14 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                                     />
 
                                     <div className="mt-4 flex justify-center gap-2 text-xs text-gray-400">
-                                        <span className="flex items-center gap-1">
-                                            <Eye className="h-3 w-3" /> {formatViews(views, locale)}
-                                        </span>
-                                        <span>•</span>
+                                        {typeof views === 'number' && (
+                                            <>
+                                                <span className="flex items-center gap-1">
+                                                    <Eye className="h-3 w-3" /> {formatViews(views, locale)}
+                                                </span>
+                                                <span>•</span>
+                                            </>
+                                        )}
                                         <span>Ref: {id.substring(id.length - 6).toUpperCase()}</span>
                                     </div>
                                 </div>
@@ -315,7 +360,7 @@ export default async function ListingDetail({ id, locale, initialData }: Listing
                                     sellerName={l.sellerName}
                                     sellerType={l.sellerType}
                                     memberSince={l.createdAt ? new Date(l.createdAt).toISOString() : undefined}
-                                    isVerified={true}
+                                    isVerified={false}
                                     sellerId={l.userId}
                                 />
 

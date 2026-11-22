@@ -46,8 +46,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
             alternates: {
                 canonical: `https://www.cayn.ma/${locale}/rent-agencies/${city}/${slug}`,
                 languages: {
-                    'ar': `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}`,
-                    'fr': `https://www.cayn.ma/fr/rent-agencies/${city}/${slug}`,
+                    'ar-MA': `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}`,
+                    'fr-MA': `https://www.cayn.ma/fr/rent-agencies/${city}/${slug}`,
+                    'x-default': `https://www.cayn.ma/ar/rent-agencies/${city}/${slug}`,
                 }
             },
             openGraph: {
@@ -84,8 +85,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         alternates: {
             canonical: `https://www.cayn.ma/${locale}/rent-agencies/${agency.citySlug}/${agency.slug}`,
             languages: {
-                'ar': `https://www.cayn.ma/ar/rent-agencies/${agency.citySlug}/${agency.slug}`,
-                'fr': `https://www.cayn.ma/fr/rent-agencies/${agency.citySlug}/${agency.slug}`,
+                'ar-MA': `https://www.cayn.ma/ar/rent-agencies/${agency.citySlug}/${agency.slug}`,
+                'fr-MA': `https://www.cayn.ma/fr/rent-agencies/${agency.citySlug}/${agency.slug}`,
+                'x-default': `https://www.cayn.ma/ar/rent-agencies/${agency.citySlug}/${agency.slug}`,
             }
         },
         openGraph: {

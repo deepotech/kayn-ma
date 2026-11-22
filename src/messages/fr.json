@@ -559,5 +559,41 @@
             "title": "Pourquoi Cayn.ma ?",
             "content": "Parce que nous prônons une transparence totale, vérifions manuellement la qualité des informations et fournissons des guides de référence locaux pour vous aider à prendre les meilleures décisions."
         }
+    },
+    "Consent": {
+        "title": "Confirmation et mandat de publication sur Cayn.ma",
+        "subtitle": "Veuillez vérifier les détails de votre véhicule et confirmer votre consentement explicite avant publication",
+        "vehicleDetails": "Détails du véhicule",
+        "photos": "Photos autorisées à la publication",
+        "contactInfo": "Coordonnées vérifiées",
+        "phoneVerification": "Vérification de la détention du numéro",
+        "enterOtp": "Entrez le code OTP reçu par WhatsApp",
+        "verifyButton": "Confirmer le numéro",
+        "phoneVerifiedBadge": "Numéro de téléphone vérifié avec succès",
+        "permissionsTitle": "Consentements explicites (Obligatoires)",
+        "permissionListing": "J'autorise expressément la publication des caractéristiques et du prix de mon véhicule sur Cayn.ma",
+        "permissionImages": "J'autorise expressément l'utilisation et la publication des photos jointes de mon véhicule",
+        "permissionContact": "J'autorise expressément l'affichage de mon numéro de téléphone aux acheteurs intéressés",
+        "submitConsent": "Confirmer le consentement et autoriser l'annonce",
+        "consentSuccess": "Votre consentement a été enregistré avec succès ! Votre annonce sera validée et publiée prochainement.",
+        "saveKeyNotice": "Conservez précieusement ce lien permanent pour gérer ou retirer votre annonce à tout moment",
+        "manageTitle": "Gestion de l'annonce et retrait du consentement",
+        "revokeButton": "Retirer mon consentement et supprimer l'annonce immédiatement",
+        "revocationSuccess": "Votre consentement a été retiré. L'annonce est immédiatement masquée de Cayn.ma."
+    },
+    "VehicleImport": {
+        "inboxTitle": "Imports véhicules Facebook",
+        "inboxSubtitle": "Gestion et modération des annonces de vendeurs particuliers après mandat explicite",
+        "addNew": "Ajouter manuellement une annonce",
+        "status": {
+            "RECEIVED": "Reçu",
+            "PROCESSING": "En cours",
+            "AWAITING_CONSENT": "En attente du vendeur",
+            "PENDING_REVIEW": "En attente de modération",
+            "APPROVED": "Validé",
+            "REJECTED": "Refusé",
+            "PUBLISHED": "Publié",
+            "EXPIRED": "Expiré"
+        }
     }
 }
