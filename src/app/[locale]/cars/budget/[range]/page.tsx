@@ -15,12 +15,13 @@ import {
     getBudgetHreflang
 } from '@/lib/seo/budget-seo';
 
-export const VALID_RANGES = VALID_BUDGET_RANGES;
-export const parseRange = parseBudgetRange;
-export { getBudgetTitle, getBudgetDescription };
+export const dynamic = 'force-dynamic';
 
-export const getBudgetListings = cache(async (range: string) => {
-    const priceQuery = parseBudgetRange(range);
+const VALID_RANGES = VALID_BUDGET_RANGES;
+const parseRange = parseBudgetRange;
+
+const getBudgetListings = cache(async (range: string) => {
+    const priceQuery = parseRange(range);
     if (!priceQuery) return [];
     try {
         const listings = await prisma.listing.findMany({
@@ -39,12 +40,6 @@ export const getBudgetListings = cache(async (range: string) => {
         return [];
     }
 });
-
-export async function generateStaticParams() {
-    return VALID_BUDGET_RANGES.map((range) => ({
-        range,
-    }));
-}
 
 export async function generateMetadata({ params: { range, locale } }: { params: { range: string; locale: string } }): Promise<Metadata> {
     if (!isValidBudgetRange(range)) {
