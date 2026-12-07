@@ -12,6 +12,9 @@ export async function GET(
         if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
         const followerId = authUser.uid;
 
         const followingId = params.userId;
@@ -47,6 +50,9 @@ export async function POST(
         const authUser = await verifyAuth(request);
         if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
         }
         const followerId = authUser.uid;
 
@@ -92,6 +98,9 @@ export async function DELETE(
         const authUser = await verifyAuth(request);
         if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
         }
         const followerId = authUser.uid;
 

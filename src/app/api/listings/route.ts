@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/db';
 import { normalizeField, slugify } from '@/lib/normalization';
-import { verifyAuth } from '@/lib/auth';
+import { verifyAuth, getClientIp } from '@/lib/auth';
 import { validateAndCreateListing, checkRateLimit } from '@/lib/listings/create-listing-service';
+import { PUBLIC_LISTING_SELECT } from '@/lib/listings/public-listing-select';
 
 export async function GET(request: NextRequest) {
     try {
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
                 orderBy: { createdAt: 'desc' },
                 skip,
                 take: limit,
-                include: { city: true }
+                select: PUBLIC_LISTING_SELECT,
             }),
             prisma.listing.count({ where })
         ]);
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
-        const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+        const ip = getClientIp(request);
 
         if (!checkRateLimit(ip)) {
             return NextResponse.json({ success: false, error: 'Too many requests. Please wait a moment.' }, { status: 429 });

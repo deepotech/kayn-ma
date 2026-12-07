@@ -19,12 +19,37 @@ export async function PATCH(
         const { action } = body; // 'dismiss' | 'hide' | 'delete'
 
         if (action === 'dismiss') {
+            const existingListing = await prisma.listing.findUnique({
+                where: { id },
+                select: {
+                    id: true,
+                    status: true,
+                    visibility: true,
+                    isReported: true,
+                    rejectionReason: true,
+                    moderatedBy: true,
+                }
+            });
+
+            if (!existingListing) {
+                return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
+            }
+
+            // Only restore visibility/status if the listing was auto-hidden solely by reports
+            const wasAutoHiddenByReports =
+                existingListing.status === 'pending_review' &&
+                existingListing.visibility === 'hidden' &&
+                existingListing.isReported === true &&
+                !existingListing.rejectionReason &&
+                !existingListing.moderatedBy;
+
             await prisma.$transaction([
                 prisma.listing.update({
                     where: { id },
                     data: {
                         isReported: false,
                         reportsCount: 0,
+                        ...(wasAutoHiddenByReports ? { visibility: 'public', status: 'approved' } : {}),
                     },
                 }),
                 prisma.report.updateMany({
@@ -33,7 +58,7 @@ export async function PATCH(
                 }),
             ]);
 
-            return NextResponse.json({ success: true, action: 'dismissed' });
+            return NextResponse.json({ success: true, action: 'dismissed', restored: wasAutoHiddenByReports });
         }
 
         if (action === 'hide') {
@@ -43,6 +68,8 @@ export async function PATCH(
                     data: {
                         visibility: 'hidden',
                         isReported: false,
+                        moderatedBy: authResult.user.email || authResult.user.uid,
+                        lastModeratedAt: new Date(),
                     },
                 }),
                 prisma.report.updateMany({

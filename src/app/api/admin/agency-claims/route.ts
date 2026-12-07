@@ -138,6 +138,25 @@ export async function PATCH(request: NextRequest) {
                     include: { agency: true }
                 });
 
+                // Acquire user-scoped transaction advisory lock shared with POST /api/agency/register
+                const ownerLockKey = `agency_owner:${claim.userId}`;
+                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ownerLockKey}))`;
+
+                // Prevent assigning a second agency to a user who already owns another agency
+                const existingOwnedAgency = await tx.business.findFirst({
+                    where: {
+                        ownerId: claim.userId,
+                        id: { not: claim.agencyId }
+                    },
+                    select: { id: true }
+                });
+
+                if (existingOwnedAgency) {
+                    throw new ClaimConflictError(
+                        'This user already owns another agency.'
+                    );
+                }
+
                 // 3. Atomic conditional update on Business:
                 // Ensure Business is NOT already VERIFIED.
                 // If another admin or concurrent transaction verified it, count will be 0.

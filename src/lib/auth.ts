@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { NextRequest } from 'next/server';
 import { auth } from '@/lib/firebase-admin';
 import prisma from '@/lib/db';
@@ -76,13 +77,7 @@ export async function verifyAuth(request: NextRequest): Promise<AuthUser | null>
             return null;
         }
 
-        // Check in-process cache first
-        const cached = authUserCache.get(uid);
-        if (cached && Date.now() < cached.expiresAt) {
-            return cached.user;
-        }
-
-        // Query user from PostgreSQL via Prisma with targeted select projection
+        // Always query authoritative user record from PostgreSQL to enforce bans immediately
         let dbUser = await prisma.user.findUnique({
             where: { firebaseUid: uid },
             select: { id: true, firebaseUid: true, email: true, role: true, isBanned: true }
@@ -221,10 +216,40 @@ export async function getCurrentUserId(request: NextRequest): Promise<string | n
 }
 
 /**
- * Get client IP from request
+ * Validate and canonicalize an IPv4/IPv6 address string.
+ * Returns null when the value is missing or not a valid IP address.
+ */
+function normalizeClientIp(raw: string | null | undefined): string | null {
+    const trimmed = raw?.trim();
+    if (!trimmed) return null;
+
+    const version = isIP(trimmed);
+    if (version === 4) {
+        return trimmed;
+    }
+    if (version === 6) {
+        try {
+            return new URL(`http://[${trimmed}]`).hostname.slice(1, -1);
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+/**
+ * Get validated, canonical client IP from trusted Railway proxy headers.
+ * Behind Railway's public edge proxy, X-Real-IP is overwritten with the
+ * connecting client's remote IP; X-Forwarded-For leftmost IP is used as
+ * fallback when X-Real-IP is absent.
  */
 export function getClientIp(request: NextRequest): string {
-    return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-        request.headers.get('x-real-ip') ||
-        'unknown';
+    const xRealIp = request.headers.get('x-real-ip');
+    if (xRealIp !== null) {
+        return normalizeClientIp(xRealIp) ?? 'unknown';
+    }
+
+    const xForwardedFor = request.headers.get('x-forwarded-for');
+    const leftmost = xForwardedFor?.split(',')[0];
+    return normalizeClientIp(leftmost) ?? 'unknown';
 }

@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { isIP } from 'node:net';
 
 export const MAX_IMAGES_PER_LISTING = 10;
 export const MAX_IMAGE_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB per image
@@ -75,6 +76,86 @@ export function isValidImageObject(img: any): boolean {
 
         // Hostname validation against whitelist
         return isAllowedImageHostname(parsedUrl.hostname);
+    } catch {
+        return false;
+    }
+}
+
+export const MAX_IMAGE_URL_LENGTH = 2048;
+
+const INTERNAL_HOST_SUFFIXES = ['.local', '.internal', '.localhost', '.arpa'] as const;
+
+function isPrivateOrUnsafeIpv4(ip: string): boolean {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return true;
+    }
+    const [a, b, c] = parts;
+    if (a === 0) return true; // 0.0.0.0/8 unspecified
+    if (a === 10) return true; // 10.0.0.0/8 private
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
+    if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF
+    if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
+    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+    if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+    if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
+    if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
+    return false;
+}
+
+function isPrivateOrUnsafeIpv6(ip: string): boolean {
+    const clean = ip.toLowerCase().split('%')[0];
+    if (clean === '::' || clean === '::1') return true;
+    // Reject all-zero expanded forms
+    if (/^(0+:){7}0+$/.test(clean) || /^(0+:){7}0*1$/.test(clean)) return true;
+    // Reject IPv4-mapped / IPv4-compatible IPv6 (e.g. ::ffff:7f00:1 or ::ffff:127.0.0.1)
+    if (clean.includes('::ffff:') || clean.includes(':ffff:')) return true;
+    // Reject link-local (fe80::/10 -> fe80..febf), unique-local (fc00::/7 -> fc..fd), multicast (ff00::/8)
+    const firstHextet = clean.split(':')[0] || '';
+    if (/^fe[89ab][0-9a-f]?$/i.test(firstHextet)) return true;
+    if (/^f[cd][0-9a-f]{0,2}$/i.test(firstHextet)) return true;
+    if (/^ff[0-9a-f]{0,2}$/i.test(firstHextet)) return true;
+    return false;
+}
+
+/**
+ * Validates an external or CDN image URL (such as agency logo or coverPhoto).
+ * Enforces HTTPS, rejects embedded credentials, javascript:/data: schemes,
+ * control characters, localhost, internal hostnames, private/loopback/link-local IPs,
+ * and excessive length, while allowing legitimate HTTPS hosts including Cloudinary.
+ */
+export function isValidHttpsImageUrl(value: unknown, maxLength = MAX_IMAGE_URL_LENGTH): value is string {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > maxLength) return false;
+    if (/[\s\u0000-\u001F\u007F]/.test(trimmed)) return false;
+
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:') return false;
+        if (parsed.username || parsed.password) return false;
+
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+        if (!host || host === 'localhost') return false;
+
+        const ipVersion = isIP(host);
+        if (ipVersion === 4) {
+            return !isPrivateOrUnsafeIpv4(host);
+        }
+        if (ipVersion === 6) {
+            return !isPrivateOrUnsafeIpv6(host);
+        }
+
+        if (!host.includes('.')) return false;
+        if (INTERNAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+            return false;
+        }
+
+        return true;
     } catch {
         return false;
     }

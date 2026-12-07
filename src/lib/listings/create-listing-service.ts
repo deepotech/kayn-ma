@@ -14,11 +14,33 @@ export type DbClient = Prisma.TransactionClient | PrismaClient;
 const rateLimitMap = new Map<string, { count: number; timestamp: number }>();
 const RATE_LIMIT_WINDOW = 60 * 1000;
 const RATE_LIMIT_MAX = 5;
+const RATE_LIMIT_CLEANUP_SIZE_THRESHOLD = 1000;
+let lastRateLimitCleanupAt = 0;
+
+function pruneExpiredRateLimits(now: number): void {
+    if (
+        now - lastRateLimitCleanupAt < RATE_LIMIT_WINDOW &&
+        rateLimitMap.size < RATE_LIMIT_CLEANUP_SIZE_THRESHOLD
+    ) {
+        return;
+    }
+    lastRateLimitCleanupAt = now;
+    rateLimitMap.forEach((entry, key) => {
+        if (now - entry.timestamp > RATE_LIMIT_WINDOW) {
+            rateLimitMap.delete(key);
+        }
+    });
+}
+
+export function getRateLimitCacheSize(): number {
+    return rateLimitMap.size;
+}
 
 export function checkRateLimit(ip: string): boolean {
     // Skip rate limiting in test environment to allow integration test suites to run freely
     if (process.env.NODE_ENV === 'test' || process.env.ALLOW_TEST_AUTH === '1') return true;
     const now = Date.now();
+    pruneExpiredRateLimits(now);
     const record = rateLimitMap.get(ip);
     if (!record || now - record.timestamp > RATE_LIMIT_WINDOW) {
         rateLimitMap.set(ip, { count: 1, timestamp: now });
@@ -285,7 +307,7 @@ export async function validateAndCreateListing(
                 isReported: false,
                 reportsCount: 0,
                 publishedAt: new Date(),
-                isFeatured: body.isFeatured || false,
+                isFeatured: actor.isAdmin === true ? Boolean(body.isFeatured) : false,
             }
         });
 

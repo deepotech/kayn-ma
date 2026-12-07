@@ -5,6 +5,7 @@ import { verifyAuth } from '@/lib/auth';
 import { sanitizeListingDescription } from '@/lib/import/sanitize-description';
 import { isVehicleImportEnabled, checkImportedLock } from '@/lib/import/feature-guard';
 import { MAX_IMAGES_PER_LISTING, isValidImageObject } from '@/lib/listings/image-validation';
+import { PUBLIC_LISTING_SELECT } from '@/lib/listings/public-listing-select';
 
 const revalidateListingPaths = (listingId: string) => {
     ['ar', 'fr'].forEach(locale => {
@@ -20,17 +21,16 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         const { id } = params;
         if (!id) return NextResponse.json({ error: 'Listing ID is required' }, { status: 400 });
 
-        const listing = await prisma.listing.findUnique({
-            where: { id },
-            include: { city: true }
+        const listing = await prisma.listing.findFirst({
+            where: {
+                id,
+                status: 'approved',
+                visibility: 'public',
+            },
+            select: PUBLIC_LISTING_SELECT,
         });
 
         if (!listing) return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
-
-        // Public privacy: do not expose listings that are paused, hidden, or revoked
-        if (listing.status !== 'approved' || listing.visibility !== 'public') {
-            return NextResponse.json({ error: 'Listing not found' }, { status: 404 });
-        }
 
         return NextResponse.json({ success: true, data: listing });
     } catch (error) {
@@ -82,6 +82,10 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
 
         const body = await request.json();
         const updateData: any = { updatedAt: new Date() };
+        const isOwnerApproving =
+            !isAdmin &&
+            typeof body.status === 'string' &&
+            ['approved', 'active', 'published'].includes(body.status);
 
         if (body.status !== undefined) {
             const allowedStatuses = isAdmin 
@@ -91,8 +95,19 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
                 return NextResponse.json({ error: `Invalid status: ${body.status}` }, { status: 400 });
             }
 
-            if (!isAdmin && existingListing.status === 'rejected') {
-                return NextResponse.json({ error: 'Cannot reactivate a rejected listing. Please contact support.' }, { status: 403 });
+            if (isOwnerApproving) {
+                if (existingListing.status === 'rejected') {
+                    return NextResponse.json({ error: 'Cannot reactivate a rejected listing. Please contact support.' }, { status: 403 });
+                }
+                if (existingListing.status === 'pending_review') {
+                    return NextResponse.json({ error: 'Listing is pending moderation review and cannot be republished.' }, { status: 403 });
+                }
+                if (existingListing.isReported) {
+                    return NextResponse.json({ error: 'Reported listings cannot be republished until reviewed by moderation.' }, { status: 403 });
+                }
+                if (existingListing.visibility === 'hidden' && existingListing.status !== 'paused') {
+                    return NextResponse.json({ error: 'Listing has been hidden by moderation and cannot be republished.' }, { status: 403 });
+                }
             }
 
             updateData.status = body.status;
@@ -126,7 +141,32 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
             }
         });
 
-        const updatedListing = await prisma.listing.update({ where: { id }, data: updateData });
+        let updatedListing;
+        if (isOwnerApproving) {
+            const conditionalResult = await prisma.listing.updateMany({
+                where: {
+                    id,
+                    status: { notIn: ['rejected', 'pending_review'] },
+                    isReported: false,
+                    OR: [
+                        { visibility: 'public' },
+                        { status: 'paused' }
+                    ]
+                },
+                data: updateData
+            });
+
+            if (conditionalResult.count === 0) {
+                return NextResponse.json(
+                    { error: 'Listing moderation state changed concurrently. Action forbidden.' },
+                    { status: 409 }
+                );
+            }
+
+            updatedListing = await prisma.listing.findUnique({ where: { id } });
+        } else {
+            updatedListing = await prisma.listing.update({ where: { id }, data: updateData });
+        }
 
         revalidateListingPaths(id);
         return NextResponse.json({ success: true, data: updatedListing });

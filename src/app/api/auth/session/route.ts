@@ -64,6 +64,14 @@ export async function POST(request: NextRequest) {
             }
         }
 
+        if (!user) {
+            return NextResponse.json({ error: 'Failed to resolve user account' }, { status: 500 });
+        }
+
+        if (user.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
+
         // Create a session cookie (mandatory for server-side auth)
         const expiresIn = 60 * 60 * 24 * 5 * 1000; // 5 days
         let sessionCookie: string;

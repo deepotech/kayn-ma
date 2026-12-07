@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/agency-auth';
+import { validateVehicleStatus } from '@/lib/agency-vehicle-validation';
 
 export const dynamic = 'force-dynamic';
-
-const VALID_STATUSES = ['AVAILABLE', 'RENTED', 'MAINTENANCE', 'HIDDEN'];
 
 export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
     try {
@@ -26,20 +25,26 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
             return NextResponse.json({ error: 'Forbidden. You do not own this vehicle.' }, { status: 403 });
         }
 
-        const body = await request.json();
-        const { status } = body;
+        let body: any;
+        try {
+            body = await request.json();
+        } catch {
+            return NextResponse.json({ error: 'Invalid JSON in request body.' }, { status: 400 });
+        }
 
-        if (!status || !VALID_STATUSES.includes(status)) {
-            return NextResponse.json(
-                { error: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}` },
-                { status: 400 }
-            );
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+        }
+
+        const statusRes = validateVehicleStatus(body.status);
+        if (!statusRes.ok) {
+            return NextResponse.json({ error: statusRes.error }, { status: 400 });
         }
 
         const updated = await prisma.agencyVehicle.update({
             where: { id: params.id },
             data: {
-                status,
+                status: statusRes.value,
                 lastConfirmedAt: new Date()
             }
         });
@@ -48,8 +53,8 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
             success: true,
             vehicle: updated
         });
-    } catch (error: any) {
+    } catch (error) {
         console.error('[Vehicle Status API] Error:', error);
-        return NextResponse.json({ error: error?.message || 'Failed to update vehicle status' }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to update vehicle status' }, { status: 500 });
     }
 }

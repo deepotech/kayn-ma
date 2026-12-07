@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { verifyAuth } from '@/lib/auth';
 import { MAX_IMAGES_PER_LISTING, isValidImageObject } from '@/lib/listings/image-validation';
 import { checkImportedLock } from '@/lib/import/feature-guard';
+import { sanitizeListingDescription } from '@/lib/import/sanitize-description';
 
 const revalidateListingPaths = (id: string) => {
     ['ar', 'fr'].forEach(locale => {
@@ -92,6 +93,14 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
             return NextResponse.json({ error: 'Forbidden: You are not authorized to modify this listing' }, { status: 403 });
         }
 
+        const importLock = await checkImportedLock(id);
+        if (importLock.locked) {
+            return NextResponse.json({
+                error: importLock.error || 'This listing was created through the vehicle import workflow and cannot be modified directly outside the consent workflow.',
+                code: 'IMPORTED_LISTING_LOCKED'
+            }, { status: 400 });
+        }
+
         const body = await request.json();
         // Discard any attempt to overwrite ownership or immutable fields
         const rest = { ...body };
@@ -102,15 +111,34 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
         if (rest.title !== undefined) updateData.title = rest.title;
         if (rest.price !== undefined) {
-            const numPrice = Number(rest.price);
-            if (!isNaN(numPrice) && numPrice >= 0) {
-                updateData.price = numPrice;
+            const isNumericInput =
+                typeof rest.price === 'number' ||
+                (typeof rest.price === 'string' && rest.price.trim().length > 0);
+            const numPrice = isNumericInput ? Number(rest.price) : NaN;
+            if (!Number.isFinite(numPrice) || numPrice < 100 || numPrice > 500_000_000) {
+                return NextResponse.json({ error: 'Price must be between 100 and 500,000,000 DH' }, { status: 400 });
+            }
+            updateData.price = numPrice;
+        }
+        if (rest.description !== undefined) {
+            if (rest.description === null) {
+                updateData.description = null;
+            } else if (typeof rest.description === 'string') {
+                updateData.description = sanitizeListingDescription(rest.description);
+            } else {
+                return NextResponse.json({ error: 'Description must be a string or null' }, { status: 400 });
             }
         }
-        if (rest.description !== undefined) updateData.description = rest.description;
         if (rest.year !== undefined) {
-            const numYear = Number(rest.year);
-            if (!isNaN(numYear)) updateData.year = numYear;
+            const isNumericInput =
+                typeof rest.year === 'number' ||
+                (typeof rest.year === 'string' && rest.year.trim().length > 0);
+            const numYear = isNumericInput ? Number(rest.year) : NaN;
+            const maxYear = new Date().getFullYear() + 1;
+            if (!Number.isInteger(numYear) || numYear < 1950 || numYear > maxYear) {
+                return NextResponse.json({ error: `Year must be between 1950 and ${maxYear}` }, { status: 400 });
+            }
+            updateData.year = numYear;
         }
         if (rest.mileage !== undefined) {
             if (rest.mileage === null || rest.mileage === '') {

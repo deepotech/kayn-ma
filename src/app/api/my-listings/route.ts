@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
-import { verifyAuth } from '@/lib/auth';
+import { verifyAuth, getClientIp } from '@/lib/auth';
 import { validateAndCreateListing, checkRateLimit } from '@/lib/listings/create-listing-service';
 
 export const dynamic = 'force-dynamic';
@@ -76,7 +76,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
-        const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+        const ip = getClientIp(request);
 
         if (!checkRateLimit(ip)) {
             return NextResponse.json({ success: false, error: 'Too many requests. Please wait a moment.' }, { status: 429 });

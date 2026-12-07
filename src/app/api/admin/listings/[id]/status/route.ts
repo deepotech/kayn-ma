@@ -28,9 +28,14 @@ export async function PATCH(
 
         const updateData: any = {
             lastModeratedAt: new Date(),
+            moderatedBy: authResult.user.email || authResult.user.uid,
         };
 
         if (status) {
+            const allowedStatuses = ['approved', 'pending_review', 'rejected', 'paused'];
+            if (!allowedStatuses.includes(status)) {
+                return NextResponse.json({ error: `Invalid status: ${status}` }, { status: 400 });
+            }
             updateData.status = status;
             if (status === 'approved') {
                 updateData.publishedAt = new Date();
@@ -38,6 +43,9 @@ export async function PATCH(
         }
 
         if (visibility) {
+            if (!['public', 'hidden'].includes(visibility)) {
+                return NextResponse.json({ error: `Invalid visibility: ${visibility}` }, { status: 400 });
+            }
             updateData.visibility = visibility;
         }
 

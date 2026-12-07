@@ -1,23 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
-import { auth } from '@/lib/firebase-admin';
-
-async function verifyAuth(request: NextRequest): Promise<string | null> {
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) return null;
-    const token = authHeader.split('Bearer ')[1];
-    try {
-        const decodedToken = await auth.verifyIdToken(token);
-        return decodedToken.uid;
-    } catch {
-        return null;
-    }
-}
+import { verifyAuth } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
     try {
-        const userId = await verifyAuth(request);
-        if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const authUser = await verifyAuth(request);
+        if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        if (authUser.isBanned) return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        const userId = authUser.uid;
 
         const favorites = await prisma.favorite.findMany({
             where: { userId },
@@ -44,8 +34,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
     try {
-        const userId = await verifyAuth(request);
-        if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const authUser = await verifyAuth(request);
+        if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        if (authUser.isBanned) return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        const userId = authUser.uid;
 
         const { listingId } = await request.json();
         if (!listingId) return NextResponse.json({ error: 'listingId is required' }, { status: 400 });

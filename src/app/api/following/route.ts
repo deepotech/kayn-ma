@@ -10,6 +10,9 @@ export async function GET(request: NextRequest) {
         if (!authUser) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
+        if (authUser.isBanned) {
+            return NextResponse.json({ error: 'Forbidden: Account is suspended' }, { status: 403 });
+        }
         const userId = authUser.uid;
 
         // 1. Get all following IDs

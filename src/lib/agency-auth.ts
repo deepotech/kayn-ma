@@ -94,6 +94,11 @@ export async function getAuthenticatedUser(request?: NextRequest): Promise<Authe
 
         if (!dbUser) return null;
 
+        if (dbUser.isBanned) {
+            console.warn(`[agency-auth] Blocked banned user: ${dbUser.id}`);
+            return null;
+        }
+
         return {
             id: dbUser.id,
             firebaseUid: dbUser.firebaseUid,
